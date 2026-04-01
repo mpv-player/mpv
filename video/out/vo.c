@@ -159,6 +159,7 @@ struct vo_internal {
     bool paused;
     bool visible;
     bool wakeup_on_done;
+    bool changing_file;             // delay VOCTRL_SET_PANSCAN until the next file's video
     int queued_events;              // event mask for the user
     int internal_events;            // event mask for us
 
@@ -274,14 +275,38 @@ static void read_opts(struct vo *vo)
 static void update_opts(void *p)
 {
     struct vo *vo = p;
+    struct vo_internal *in = vo->in;
 
     if (m_config_cache_update(vo->opts_cache)) {
         read_opts(vo);
         vo->driver->control(vo, VOCTRL_VO_OPTS_CHANGED, NULL);
+
+        mp_mutex_lock(&in->lock);
+        bool changing_file = in->changing_file;
+        mp_mutex_unlock(&in->lock);
+
         // "Legacy" update of video position related options.
         // Unlike VOCTRL_VO_OPTS_CHANGED, often not propagated to backends.
-        vo->driver->control(vo, VOCTRL_SET_PANSCAN, NULL);
+        if (!changing_file)
+            vo->driver->control(vo, VOCTRL_SET_PANSCAN, NULL);
     }
+}
+
+// Apply the video position related options whose update was delayed by
+// vo_set_changing_file(), if the first frame of the new file is about to be
+// rendered.
+static void finish_file_change(struct vo *vo)
+{
+    struct vo_internal *in = vo->in;
+
+    mp_mutex_lock(&in->lock);
+    bool finish = in->changing_file && in->frame_queued;
+    if (finish)
+        in->changing_file = false;
+    mp_mutex_unlock(&in->lock);
+
+    if (finish)
+        vo->driver->control(vo, VOCTRL_SET_PANSCAN, NULL);
 }
 
 // Does not include thread- and VO uninit.
@@ -673,6 +698,11 @@ static void run_reconfig(void *p)
     MP_VERBOSE(vo, "reconfig to %s\n", mp_image_params_to_str(params));
 
     update_opts(vo);
+
+    // Drivers apply the video position related options on reconfig.
+    mp_mutex_lock(&in->lock);
+    in->changing_file = false;
+    mp_mutex_unlock(&in->lock);
 
     mp_image_params_get_dsize(params, &vo->dwidth, &vo->dheight);
 
@@ -1157,6 +1187,7 @@ static bool render_frame(struct vo *vo)
     bool more_frames = false;
 
     update_display_fps(vo);
+    finish_file_change(vo);
 
     mp_mutex_lock(&in->lock);
 
@@ -1588,6 +1619,16 @@ void vo_set_paused(struct vo *vo, bool paused)
         wakeup_locked(vo);
     }
     mp_mutex_unlock(&in->lock);
+}
+
+// Keep displaying the current frame with the current zoom and pan, even if the
+// options change, until the next reconfig or queued frame. Must be called after
+// the frames of the old file were discarded with vo_seek_reset().
+void vo_set_changing_file(struct vo *vo)
+{
+    mp_mutex_lock(&vo->in->lock);
+    vo->in->changing_file = true;
+    mp_mutex_unlock(&vo->in->lock);
 }
 
 int64_t vo_get_drop_count(struct vo *vo)
