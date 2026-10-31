@@ -63,7 +63,7 @@ struct priv {
 #define OPT_BASE_STRUCT struct mp_resample_opts
 const struct m_sub_options resample_conf = {
     .opts = (const m_option_t[]) {
-        {"audio-resample-filter-size", OPT_INT(filter_size), M_RANGE(0, 32)},
+        {"audio-resample-filter-size", OPT_INT(filter_size), M_RANGE(0, 256)},
         {"audio-resample-phase-shift", OPT_INT(phase_shift), M_RANGE(0, 30)},
         {"audio-resample-linear", OPT_BOOL(linear)},
         {"audio-resample-cutoff", OPT_DOUBLE(cutoff), M_RANGE(0, 1)},

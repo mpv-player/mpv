@@ -1,0 +1,1 @@
+change `--audio-resample-filter-size` default from 16 to 32, and its maximum from 32 to 256
