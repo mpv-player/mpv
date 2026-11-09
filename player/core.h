@@ -392,6 +392,10 @@ typedef struct MPContext {
     // For logging only.
     double logged_async_diff;
 
+    // Startup value of the volume. Used by --save-volume-on-quit to detect
+    // whether the volume changed during the session before saving it on exit.
+    float volume_at_startup;
+
     int last_chapter;
 
     // Past timestamps etc.
@@ -534,6 +538,7 @@ void mp_load_auto_profiles(struct MPContext *mpctx);
 bool mp_load_playback_resume(struct MPContext *mpctx, const char *file);
 char *mp_get_playback_resume_dir(struct MPContext *mpctx);
 void mp_write_watch_later_conf(struct MPContext *mpctx);
+void mp_save_volume_state(struct MPContext *mpctx);
 void mp_delete_watch_later_conf(struct MPContext *mpctx, const char *file);
 struct playlist_entry *mp_check_playlist_resume(struct MPContext *mpctx,
                                                 struct playlist *playlist);
