@@ -253,6 +253,21 @@ static int mapper_init(struct ra_hwdec_mapper *mapper)
         mapper->dst_params.imgfmt = mapper->src_params.hw_subfmt;
     mapper->dst_params.hw_subfmt = 0;
 
+    /*
+     * FFmpeg's v4l2request hwaccel reports DRM_FORMAT_NV15 frames (packed
+     * 10-bit 4:2:0 from the Rockchip rkvdec) with sw_format yuv420p10. That
+     * layout can't be sampled directly, so the interop unpacks it to P010.
+     * The texture format has to be fixed here, before the first frame; the
+     * interop checks each frame's DRM format when mapping it.
+     */
+    p->nv15 = false;
+    if (mapper->src_params.hw_subfmt == pixfmt2imgfmt(AV_PIX_FMT_YUV420P10) &&
+        p_owner->dmabuf_interop.nv15_unpack)
+    {
+        mapper->dst_params.imgfmt = IMGFMT_P010;
+        p->nv15 = true;
+    }
+
     struct ra_imgfmt_desc desc = {0};
 
     if (mapper->ra->num_formats &&
