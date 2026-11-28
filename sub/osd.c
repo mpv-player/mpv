@@ -247,6 +247,8 @@ void osd_set_sub(struct osd_state *osd, int index, struct dec_sub *dec_sub)
     mp_mutex_lock(&osd->lock);
     if (index >= 0 && index < 2) {
         struct osd_object *obj = osd->objs[OSDTYPE_SUB + index];
+        while (obj->rendering)
+            mp_cond_wait(&osd->wakeup, &osd->lock);
         obj->sub = dec_sub;
         obj->vo_change_id += 1;
     }
@@ -378,14 +380,25 @@ static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
     mp_cond_broadcast(&osd->wakeup);
 }
 
+// Called locked. A job releases the lock while it renders. A draw keeps it, so
+// that all its objects show the state of one point in time.
 static struct sub_bitmaps *render_sub_object(struct osd_state *osd, struct osd_object *obj,
-                                             struct mp_osd_res res, int format, double pts)
+                                             struct mp_osd_res res, int format, double pts,
+                                             bool unlock)
 {
     struct dec_sub *sub = obj->sub;
     if (!sub)
         return NULL;
 
+    obj->rendering += 1;
+    if (unlock)
+        mp_mutex_unlock(&osd->lock);
+
     struct sub_bitmaps *imgs = sub_get_bitmaps(sub, res, format, pts);
+
+    if (unlock)
+        mp_mutex_lock(&osd->lock);
+    obj->rendering -= 1;
     mp_cond_broadcast(&osd->wakeup);
     return imgs;
 }
@@ -413,7 +426,7 @@ static void run_job(void *ptr)
     mp_mutex_lock(&osd->lock);
     while (next_request(obj, &req)) {
         if (obj->is_sub)
-            talloc_free(render_sub_object(osd, obj, req.res, req.format, req.pts));
+            talloc_free(render_sub_object(osd, obj, req.res, req.format, req.pts, true));
         else
             render_osd_object(osd, obj, &req);
     }
@@ -465,7 +478,7 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
 
     if (obj->is_sub) {
         wait_job(osd, obj, &req);
-        res = render_sub_object(osd, obj, osdres, format, video_pts);
+        res = render_sub_object(osd, obj, osdres, format, video_pts, false);
     } else if (obj->type == OSDTYPE_EXTERNAL2 ||
                obj->type == OSDTYPE_DISC_MENU) {
         if (obj->image_overlay && obj->image_overlay->format) {

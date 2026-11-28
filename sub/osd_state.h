@@ -76,6 +76,7 @@ struct osd_object {
     struct osd_result result;
     int result_change_id;
 
+    int rendering;  // Number of threads that render the object
     bool job;       // The job that renders the object is queued or running
     bool wanted;    // A draw asked for want, the job renders it next
     struct osd_request want;
