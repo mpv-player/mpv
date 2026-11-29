@@ -3024,8 +3024,8 @@ static void registry_handle_remove(void *data, struct wl_registry *reg, uint32_t
     struct vo_wayland_output *output;
     wl_list_for_each(output, &wl->output_list, link) {
         if (output->id == id) {
-            if (wl->current_output == output)
-                wl->current_output = NULL;
+            if (output->has_surface || wl->current_output == output)
+                update_surface_outputs(wl, output->output, false);
             remove_output(output);
             goto ack_global_remove;
         }
