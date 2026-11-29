@@ -176,6 +176,7 @@ struct osd_state *osd_create(struct mpv_global *global)
             .type = n,
             .text = talloc_strdup(obj, ""),
             .progbar_state = {.type = -1},
+            .state_id = 1,
             .vo_change_id = 1,
         };
         osd->objs[n] = obj;
@@ -218,7 +219,7 @@ void osd_set_text(struct osd_state *osd, const char *text)
     if (strcmp(osd_obj->text, text) != 0) {
         talloc_free(osd_obj->text);
         osd_obj->text = talloc_strdup(osd_obj, text);
-        osd_obj->osd_changed = true;
+        osd_obj->state_id += 1;
         osd->want_redraw_notification = true;
     }
     mp_mutex_unlock(&osd->lock);
@@ -274,7 +275,7 @@ void osd_set_progbar(struct osd_state *osd, struct osd_progbar_state *s)
     mp_mutex_lock(&osd->lock);
     struct osd_object *osd_obj = osd->objs[OSDTYPE_OSD];
     copy_progbar(osd_obj, &osd_obj->progbar_state, s);
-    osd_obj->osd_changed = true;
+    osd_obj->state_id += 1;
     osd->want_redraw_notification = true;
     mp_mutex_unlock(&osd->lock);
 }
@@ -295,7 +296,7 @@ static void check_obj_resize(struct osd_state *osd, struct mp_osd_res res,
 {
     if (!osd_res_equals(res, obj->vo_res)) {
         obj->vo_res = res;
-        obj->osd_changed = true;
+        obj->track_id = 0;
         mp_client_broadcast_event_external(osd->global->client_api,
                                            MP_EVENT_WIN_RESIZE, NULL);
     }
@@ -511,7 +512,7 @@ struct mp_osd_res osd_res_from_image_params(const struct mp_image_params *p)
 void osd_changed(struct osd_state *osd)
 {
     mp_mutex_lock(&osd->lock);
-    osd->objs[OSDTYPE_OSD]->osd_changed = true;
+    osd->objs[OSDTYPE_OSD]->track_id = 0;
     osd->want_redraw_notification = true;
     // Done here for a lack of a better place.
     m_config_cache_update(osd->opts_cache);

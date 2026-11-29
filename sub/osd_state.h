@@ -35,7 +35,8 @@ struct osd_object {
     bool is_sub;
 
     // OSDTYPE_OSD
-    bool osd_changed;
+    int state_id;
+    int track_id;
     char *text;
     struct osd_progbar_state progbar_state;
 

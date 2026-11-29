@@ -521,7 +521,7 @@ static void update_progbar(struct osd_state *osd, struct osd_object *obj,
 
 static void update_osd(struct osd_state *osd, struct osd_object *obj)
 {
-    obj->osd_changed = false;
+    obj->track_id = obj->state_id;
     clear_ass(&obj->ass);
     update_osd_text(osd, obj, obj->text);
     update_progbar(osd, obj, &obj->progbar_state);
@@ -690,7 +690,7 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
                                            struct osd_object *obj, int format)
 {
     if (obj->type == OSDTYPE_OSD) {
-        if (obj->osd_changed) {
+        if (obj->track_id != obj->state_id) {
             update_osd(osd, obj);
         } else {
             mp_require(obj->sub_packer);
