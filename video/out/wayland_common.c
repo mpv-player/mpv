@@ -1681,30 +1681,38 @@ static const struct wl_output_listener output_listener = {
     .description = output_handle_description,
 };
 
-static void surface_handle_enter(void *data, struct wl_surface *wl_surface,
-                                 struct wl_output *output)
+static void update_surface_outputs(struct vo_wayland_state *wl,
+                                   struct wl_output *output, bool entered)
 {
-    struct vo_wayland_state *wl = data;
-
     if (wl->current_output) {
         wl->old_output_geometry = wl->current_output->geometry;
         wl->old_geometry = wl->geometry;
     }
 
-    wl->current_output = NULL;
     int outputs = 0;
-    struct vo_wayland_output *o;
+    struct vo_wayland_output *o, *event_output = NULL, *last_output = NULL;
     wl_list_for_each(o, &wl->output_list, link) {
         if (o->output == output) {
-            wl->current_output = o;
-            wl->current_output->has_surface = true;
+            o->has_surface = entered;
+            event_output = o;
         }
-        if (o->has_surface)
+        if (o->has_surface) {
             ++outputs;
+            last_output = o;
+        }
     }
 
+    wl->current_output = entered ? event_output : last_output;
     if (outputs == 1)
         update_output_geometry(wl);
+    wl->pending_vo_events |= VO_EVENT_WIN_STATE;
+}
+
+static void surface_handle_enter(void *data, struct wl_surface *wl_surface,
+                                 struct wl_output *output)
+{
+    struct vo_wayland_state *wl = data;
+    update_surface_outputs(wl, output, true);
 
     if (wl->current_output) {
         MP_VERBOSE(wl, "Surface entered output %s %s (%s) (0x%x), scale = %f, refresh rate = %f Hz\n",
@@ -1713,38 +1721,12 @@ static void surface_handle_enter(void *data, struct wl_surface *wl_surface,
     } else {
         MP_VERBOSE(wl, "Surface entered unknown output\n");
     }
-
-    wl->pending_vo_events |= VO_EVENT_WIN_STATE;
 }
 
 static void surface_handle_leave(void *data, struct wl_surface *wl_surface,
                                  struct wl_output *output)
 {
-    struct vo_wayland_state *wl = data;
-
-    if (wl->current_output) {
-        wl->old_output_geometry = wl->current_output->geometry;
-        wl->old_geometry = wl->geometry;
-    }
-
-    int outputs = 0;
-    struct vo_wayland_output *o;
-    wl_list_for_each(o, &wl->output_list, link) {
-        if (o->output == output)
-            o->has_surface = false;
-        if (o->has_surface)
-            ++outputs;
-        if (o->output != output && o->has_surface)
-            wl->current_output = o;
-    }
-
-    if (!outputs)
-        wl->current_output = NULL;
-
-    if (outputs == 1)
-        update_output_geometry(wl);
-
-    wl->pending_vo_events |= VO_EVENT_WIN_STATE;
+    update_surface_outputs(data, output, false);
 }
 
 static void surface_handle_preferred_buffer_scale(void *data,
