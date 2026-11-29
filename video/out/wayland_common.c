@@ -3641,18 +3641,11 @@ static void remove_seat(struct vo_wayland_seat *seat)
     wl_list_remove(&seat->link);
     if (seat == seat->wl->last_button_seat)
         seat->wl->last_button_seat = NULL;
-    if (seat->keyboard)
-        MP_WL_RELEASE_OR_DESTROY(wl_keyboard, seat->keyboard, WL_KEYBOARD_RELEASE_SINCE_VERSION);
-    if (seat->pointer)
-        MP_WL_RELEASE_OR_DESTROY(wl_pointer, seat->pointer, WL_POINTER_RELEASE_SINCE_VERSION);
-    if (seat->touch)
-        MP_WL_RELEASE_OR_DESTROY(wl_touch, seat->touch, WL_TOUCH_RELEASE_SINCE_VERSION);
+    seat_handle_caps(seat, seat->seat, 0);
     if (seat->data_device)
         wl_data_device_release(seat->data_device);
     if (seat->text_input)
         zwp_text_input_v3_destroy(seat->text_input->text_input);
-    if (seat->cursor_shape_device)
-        wp_cursor_shape_device_v1_destroy(seat->cursor_shape_device);
     if (seat->xkb_keymap)
         xkb_keymap_unref(seat->xkb_keymap);
     if (seat->xkb_state)
