@@ -198,16 +198,33 @@ void osd_free(struct osd_state *osd)
     talloc_free(osd);
 }
 
+void osd_take_staged(struct osd_state *osd)
+{
+    mp_mutex_lock(&osd->lock);
+    struct osd_object *obj = osd->objs[OSDTYPE_OSD];
+    if (obj->staged_text) {
+        talloc_free(obj->text);
+        obj->text = obj->staged_text;
+        obj->staged_text = NULL;
+        obj->osd_changed = true;
+    }
+    if (obj->staged_progbar) {
+        MPSWAP(struct osd_progbar_state, obj->progbar_state, obj->staged_progbar_state);
+        obj->staged_progbar = false;
+        obj->osd_changed = true;
+    }
+    mp_mutex_unlock(&osd->lock);
+}
+
 void osd_set_text(struct osd_state *osd, const char *text)
 {
     mp_mutex_lock(&osd->lock);
     struct osd_object *osd_obj = osd->objs[OSDTYPE_OSD];
     if (!text)
         text = "";
-    if (strcmp(osd_obj->text, text) != 0) {
-        talloc_free(osd_obj->text);
-        osd_obj->text = talloc_strdup(osd_obj, text);
-        osd_obj->osd_changed = true;
+    if (strcmp(osd_obj->staged_text ? osd_obj->staged_text : osd_obj->text, text) != 0) {
+        talloc_free(osd_obj->staged_text);
+        osd_obj->staged_text = talloc_strdup(osd_obj, text);
         osd->want_redraw_notification = true;
     }
     mp_mutex_unlock(&osd->lock);
@@ -262,15 +279,14 @@ void osd_set_progbar(struct osd_state *osd, struct osd_progbar_state *s)
 {
     mp_mutex_lock(&osd->lock);
     struct osd_object *osd_obj = osd->objs[OSDTYPE_OSD];
-    osd_obj->progbar_state.type = s->type;
-    osd_obj->progbar_state.value = s->value;
-    osd_obj->progbar_state.num_stops = s->num_stops;
-    MP_TARRAY_GROW(osd_obj, osd_obj->progbar_state.stops, s->num_stops);
-    if (s->num_stops) {
-        memcpy(osd_obj->progbar_state.stops, s->stops,
-               sizeof(osd_obj->progbar_state.stops[0]) * s->num_stops);
-    }
-    osd_obj->osd_changed = true;
+    struct osd_progbar_state *bar = &osd_obj->staged_progbar_state;
+    bar->type = s->type;
+    bar->value = s->value;
+    bar->num_stops = s->num_stops;
+    MP_TARRAY_GROW(osd_obj, bar->stops, s->num_stops);
+    if (s->num_stops)
+        memcpy(bar->stops, s->stops, sizeof(bar->stops[0]) * s->num_stops);
+    osd_obj->staged_progbar = true;
     osd->want_redraw_notification = true;
     mp_mutex_unlock(&osd->lock);
 }

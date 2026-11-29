@@ -1177,6 +1177,8 @@ static bool render_frame(struct vo *vo)
         goto done;
     }
 
+    osd_take_staged(vo->osd);
+
     frame = vo_frame_ref(in->current_frame);
     mp_assert(frame);
 
@@ -1612,6 +1614,8 @@ void vo_redraw(struct vo *vo)
 {
     struct vo_internal *in = vo->in;
     mp_mutex_lock(&in->lock);
+    if (!in->frame_queued)
+        osd_take_staged(vo->osd);
     if (!in->request_redraw) {
         in->request_redraw = true;
         in->want_redraw = false;

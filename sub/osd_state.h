@@ -38,6 +38,9 @@ struct osd_object {
     bool osd_changed;
     char *text;
     struct osd_progbar_state progbar_state;
+    char *staged_text;
+    bool staged_progbar;
+    struct osd_progbar_state staged_progbar_state;
 
     // OSDTYPE_SUB/OSDTYPE_SUB2
     struct dec_sub *sub;
