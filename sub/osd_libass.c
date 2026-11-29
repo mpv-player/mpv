@@ -282,14 +282,15 @@ static ASS_Style *prepare_osd_ass(struct osd_state *osd, struct osd_object *obj)
     return style;
 }
 
-static void update_osd_text(struct osd_state *osd, struct osd_object *obj)
+static void update_osd_text(struct osd_state *osd, struct osd_object *obj,
+                            const char *text)
 {
 
-    if (!obj->text[0])
+    if (!text[0])
         return;
 
     prepare_osd_ass(osd, obj);
-    add_osd_ass_event_escaped(obj->ass.track, "OSD", obj->text);
+    add_osd_ass_event_escaped(obj->ass.track, "OSD", text);
 }
 
 void osd_get_text_size(struct osd_state *osd, int *out_screen_h, int *out_font_h)
@@ -415,9 +416,10 @@ static void get_osd_bar_box(struct osd_state *osd, struct osd_object *obj,
     *o_y = get_align(bar_opts->align_y, track->PlayResY, *o_h, *o_border);
 }
 
-static void update_progbar(struct osd_state *osd, struct osd_object *obj)
+static void update_progbar(struct osd_state *osd, struct osd_object *obj,
+                           struct osd_progbar_state *bar)
 {
-    if (obj->progbar_state.type < 0)
+    if (bar->type < 0)
         return;
 
     float px, py, width, height, border;
@@ -430,13 +432,13 @@ static void update_progbar(struct osd_state *osd, struct osd_object *obj)
 
     bstr buf = bstr0(talloc_asprintf(NULL, "{\\an6\\pos(%f,%f)}", sx, sy));
 
-    if (obj->progbar_state.type == 0 || obj->progbar_state.type >= 256) {
+    if (bar->type == 0 || bar->type >= 256) {
         // no sym
-    } else if (obj->progbar_state.type >= 32) {
-        mp_append_utf8_bstr(NULL, &buf, obj->progbar_state.type);
+    } else if (bar->type >= 32) {
+        mp_append_utf8_bstr(NULL, &buf, bar->type);
     } else {
         bstr_xappend(NULL, &buf, bstr0(ASS_USE_OSD_FONT));
-        mp_append_utf8_bstr(NULL, &buf, OSD_CODEPOINTS + obj->progbar_state.type);
+        mp_append_utf8_bstr(NULL, &buf, OSD_CODEPOINTS + bar->type);
         bstr_xappend(NULL, &buf, bstr0("{\\r}"));
     }
 
@@ -463,7 +465,7 @@ static void update_progbar(struct osd_state *osd, struct osd_object *obj)
     // filled area
     d->text = talloc_asprintf_append(d->text, "{\\bord0\\pos(%f,%f)}", px, py);
     ass_draw_start(d);
-    float pos = obj->progbar_state.value * width - border / 2;
+    float pos = bar->value * width - border / 2;
     ass_draw_rect_cw(d, 0, 0, pos, height);
     ass_draw_stop(d);
     add_osd_ass_event(track, "progbar", bstr0(d->text));
@@ -491,8 +493,8 @@ static void update_progbar(struct osd_state *osd, struct osd_object *obj)
     struct osd_bar_style_opts *bar_opts = osd->opts->osd_bar_style;
     // chapter marks
     if (bar_opts->marker_style) {
-        for (int n = 0; n < obj->progbar_state.num_stops; n++) {
-            float s = obj->progbar_state.stops[n] * width;
+        for (int n = 0; n < bar->num_stops; n++) {
+            float s = bar->stops[n] * width;
             float size = MPMAX(border * bar_opts->marker_scale,
                                bar_opts->marker_min_size);
 
@@ -521,8 +523,8 @@ static void update_osd(struct osd_state *osd, struct osd_object *obj)
 {
     obj->osd_changed = false;
     clear_ass(&obj->ass);
-    update_osd_text(osd, obj);
-    update_progbar(osd, obj);
+    update_osd_text(osd, obj, obj->text);
+    update_progbar(osd, obj, &obj->progbar_state);
 }
 
 static void update_external(struct osd_state *osd, struct osd_object *obj,
