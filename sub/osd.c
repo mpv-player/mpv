@@ -165,6 +165,8 @@ struct osd_state *osd_create(struct mpv_global *global)
         .global = global,
         .log = mp_log_new(osd, global->log, "osd"),
         .force_video_pts = MP_NOPTS_VALUE,
+        .frame_pts = MP_NOPTS_VALUE,
+        .last_frame_pts = MP_NOPTS_VALUE,
         .stats = stats_ctx_create(osd, global, "osd"),
     };
     mp_mutex_init(&osd->lock);
@@ -177,6 +179,7 @@ struct osd_state *osd_create(struct mpv_global *global)
             .text = talloc_strdup(obj, ""),
             .progbar_state = {.type = -1},
             .state_id = 1,
+            .prev_pts = MP_NOPTS_VALUE,
             .vo_change_id = 1,
         };
         osd->objs[n] = obj;
@@ -210,6 +213,38 @@ static void copy_progbar(struct osd_object *obj, struct osd_progbar_state *dst,
         memcpy(dst->stops, src->stops, sizeof(dst->stops[0]) * src->num_stops);
 }
 
+void osd_frame_begin(struct osd_state *osd, double pts)
+{
+    mp_mutex_lock(&osd->lock);
+    osd->frame_pts = pts;
+    mp_mutex_unlock(&osd->lock);
+}
+
+void osd_frame_end(struct osd_state *osd)
+{
+    mp_mutex_lock(&osd->lock);
+    struct osd_object *obj = osd->objs[OSDTYPE_OSD];
+    // A state that is kept for an older frame is not longer shown.
+    if (obj->prev_pts != osd->last_frame_pts)
+        obj->prev_pts = MP_NOPTS_VALUE;
+    osd->last_frame_pts = osd->frame_pts;
+    osd->frame_pts = MP_NOPTS_VALUE;
+    mp_mutex_unlock(&osd->lock);
+}
+
+static void keep_frame_state(struct osd_state *osd, struct osd_object *obj)
+{
+    if (osd->frame_pts == MP_NOPTS_VALUE || osd->frame_pts == osd->last_frame_pts) {
+        obj->prev_pts = MP_NOPTS_VALUE;
+    } else if (obj->prev_pts != osd->last_frame_pts) {
+        obj->prev_pts = osd->last_frame_pts;
+        obj->prev_id = obj->state_id;
+        talloc_free(obj->prev_text);
+        obj->prev_text = talloc_strdup(obj, obj->text);
+        copy_progbar(obj, &obj->prev_progbar_state, &obj->progbar_state);
+    }
+}
+
 void osd_set_text(struct osd_state *osd, const char *text)
 {
     mp_mutex_lock(&osd->lock);
@@ -217,6 +252,7 @@ void osd_set_text(struct osd_state *osd, const char *text)
     if (!text)
         text = "";
     if (strcmp(osd_obj->text, text) != 0) {
+        keep_frame_state(osd, osd_obj);
         talloc_free(osd_obj->text);
         osd_obj->text = talloc_strdup(osd_obj, text);
         osd_obj->state_id += 1;
@@ -274,6 +310,7 @@ void osd_set_progbar(struct osd_state *osd, struct osd_progbar_state *s)
 {
     mp_mutex_lock(&osd->lock);
     struct osd_object *osd_obj = osd->objs[OSDTYPE_OSD];
+    keep_frame_state(osd, osd_obj);
     copy_progbar(osd_obj, &osd_obj->progbar_state, s);
     osd_obj->state_id += 1;
     osd->want_redraw_notification = true;
@@ -322,6 +359,7 @@ void osd_resize(struct osd_state *osd, struct mp_osd_res res)
 static struct sub_bitmaps *render_object(struct osd_state *osd,
                                          struct osd_object *obj,
                                          struct mp_osd_res osdres, double video_pts,
+                                         double frame_pts,
                                          const bool sub_formats[SUBBITMAP_COUNT])
 {
     int format = SUBBITMAP_LIBASS;
@@ -345,7 +383,12 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
             obj->image_overlay->change_id = 0;
         }
     } else {
-        res = osd_object_get_bitmaps(osd, obj, format);
+        // The frame before the one the OSD was changed for keeps its state
+        // until another frame is drawn.
+        bool prev = obj->prev_pts != MP_NOPTS_VALUE && obj->prev_pts == frame_pts;
+        if (!prev)
+            obj->prev_pts = MP_NOPTS_VALUE;
+        res = osd_object_get_bitmaps(osd, obj, format, prev);
     }
 
     if (obj->vo_had_output != !!res) {
@@ -367,6 +410,7 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
 // refcounted. Typically you should hold it only for a short time, and then
 // release it.
 // draw_flags is a bit field of OSD_DRAW_* constants
+// video_pts is the pts of the video frame the result is drawn with.
 struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
                                    double video_pts, int draw_flags,
                                    const bool formats[SUBBITMAP_COUNT])
@@ -380,6 +424,7 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
     list->w = res.w;
     list->h = res.h;
 
+    double frame_pts = video_pts;
     double force_video_pts = atomic_load(&osd->force_video_pts);
     if (force_video_pts != MP_NOPTS_VALUE)
         video_pts = force_video_pts;
@@ -403,7 +448,7 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
         stats_time_start(osd->stats, stat_type_render);
 
         struct sub_bitmaps *imgs =
-            render_object(osd, obj, res, video_pts, formats);
+            render_object(osd, obj, res, video_pts, frame_pts, formats);
 
         stats_time_end(osd->stats, stat_type_render);
 

@@ -519,12 +519,12 @@ static void update_progbar(struct osd_state *osd, struct osd_object *obj,
     ass_draw_reset(d);
 }
 
-static void update_osd(struct osd_state *osd, struct osd_object *obj)
+static void update_osd(struct osd_state *osd, struct osd_object *obj, bool prev)
 {
-    obj->track_id = obj->state_id;
+    obj->track_id = prev ? obj->prev_id : obj->state_id;
     clear_ass(&obj->ass);
-    update_osd_text(osd, obj, obj->text);
-    update_progbar(osd, obj, &obj->progbar_state);
+    update_osd_text(osd, obj, prev ? obj->prev_text : obj->text);
+    update_progbar(osd, obj, prev ? &obj->prev_progbar_state : &obj->progbar_state);
 }
 
 static void update_external(struct osd_state *osd, struct osd_object *obj,
@@ -687,11 +687,12 @@ static void append_ass(struct ass_state *ass, struct mp_osd_res *res,
 }
 
 struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
-                                           struct osd_object *obj, int format)
+                                           struct osd_object *obj, int format,
+                                           bool prev)
 {
     if (obj->type == OSDTYPE_OSD) {
-        if (obj->track_id != obj->state_id) {
-            update_osd(osd, obj);
+        if (obj->track_id != (prev ? obj->prev_id : obj->state_id)) {
+            update_osd(osd, obj, prev);
         } else {
             mp_require(obj->sub_packer);
             goto done;

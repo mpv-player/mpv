@@ -39,6 +39,10 @@ struct osd_object {
     int track_id;
     char *text;
     struct osd_progbar_state progbar_state;
+    double prev_pts;
+    int prev_id;
+    char *prev_text;
+    struct osd_progbar_state prev_progbar_state;
 
     // OSDTYPE_SUB/OSDTYPE_SUB2
     struct dec_sub *sub;
@@ -78,6 +82,9 @@ struct osd_state {
 
     bool want_redraw;
     bool want_redraw_notification;
+    // The frame that OSD changes are made for, see osd_frame_begin(), and the
+    // frame before it
+    double frame_pts, last_frame_pts;
 
     struct m_config_cache *opts_cache;
     struct mp_osd_render_opts *opts;
@@ -90,7 +97,8 @@ struct osd_state {
 
 // defined in osd_libass.c
 struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
-                                           struct osd_object *obj, int format);
+                                           struct osd_object *obj, int format,
+                                           bool prev);
 void osd_destroy_backend(struct osd_state *osd);
 
 #endif
