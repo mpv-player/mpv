@@ -202,12 +202,23 @@ void osd_free(struct osd_state *osd)
     talloc_free(osd->pool);
     osd_destroy_backend(osd);
     talloc_free(osd->objs[OSDTYPE_OSD]->result.imgs);
+    talloc_free(osd->objs[OSDTYPE_OSD]->next_result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL]->result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL2]->image_overlay);
     talloc_free(osd->objs[OSDTYPE_DISC_MENU]->image_overlay);
     mp_cond_destroy(&osd->wakeup);
     mp_mutex_destroy(&osd->lock);
     talloc_free(osd);
+}
+
+// What was rendered ahead is what the frame of the VO shows now.
+static void take_next_result(struct osd_object *obj)
+{
+    if (obj->next_result.id > obj->result.id) {
+        talloc_free(obj->result.imgs);
+        obj->result = obj->next_result;
+        obj->next_result = (struct osd_result){0};
+    }
 }
 
 void osd_take_staged(struct osd_state *osd)
@@ -224,6 +235,7 @@ void osd_take_staged(struct osd_state *osd)
         obj->staged_progbar = false;
     }
     obj->shown_id = obj->state_id;
+    take_next_result(obj);
     mp_mutex_unlock(&osd->lock);
 }
 
@@ -349,6 +361,11 @@ static int shown_state(struct osd_object *obj)
     return obj->shown_id ? obj->shown_id : obj->state_id;
 }
 
+static struct osd_result *result_of(struct osd_object *obj, int id)
+{
+    return id <= shown_state(obj) ? &obj->result : &obj->next_result;
+}
+
 // Called locked. Whether what the request asks for is rendered.
 static bool has_result(struct osd_object *obj, struct osd_request *req)
 {
@@ -357,7 +374,7 @@ static bool has_result(struct osd_object *obj, struct osd_request *req)
         return !obj->sub || req->pts == MP_NOPTS_VALUE ||
                sub_has_bitmaps(obj->sub, req->res, req->format, req->pts);
     }
-    struct osd_result *r = &obj->result;
+    struct osd_result *r = result_of(obj, req->id);
     // A newer state stands for the one asked for, a state can change faster
     // than it is rendered.
     return r->id >= req->id && r->format == req->format && osd_res_equals(r->res, req->res);
@@ -383,10 +400,12 @@ static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
                               struct osd_request *req, bool unlock)
 {
     osd_object_render_begin(osd, obj);
-    // The tracks are built from the newest state of the script overlays and
-    // from the state of the OSD that the frame of the VO shows.
-    int id = obj->type == OSDTYPE_OSD ? obj->shown_id : obj->state_id;
-    bool changed = osd_object_prepare(osd, obj, &req->res);
+    // The tracks are built from the newest state of the script overlays. Of
+    // the OSD it is the state that the frame of the VO shows, unless the
+    // request is for a newer one, which is the staged text and bar.
+    bool staged = obj->type == OSDTYPE_OSD && req->id > obj->shown_id;
+    int id = obj->type == OSDTYPE_OSD && !staged ? obj->shown_id : obj->state_id;
+    bool changed = osd_object_prepare(osd, obj, &req->res, staged);
     if (unlock)
         mp_mutex_unlock(&osd->lock);
 
@@ -398,8 +417,9 @@ static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
         obj->result_change_id += imgs->change_id;
         imgs->change_id = obj->result_change_id;
     }
-    talloc_free(obj->result.imgs);
-    obj->result = (struct osd_result){imgs, req->res, req->format, id};
+    struct osd_result *r = result_of(obj, id);
+    talloc_free(r->imgs);
+    *r = (struct osd_result){imgs, req->res, req->format, id};
     osd_object_render_end(osd, obj);
 }
 
@@ -496,6 +516,7 @@ void osd_stage_frame(struct osd_state *osd, double pts, double next_pts)
         osd_object_render_ahead(osd, osd->objs[OSDTYPE_SUB], pts, next_pts);
         osd_object_render_ahead(osd, osd->objs[OSDTYPE_SUB2], pts, next_pts);
     }
+    osd_object_render_ahead(osd, osd->objs[OSDTYPE_OSD], MP_NOPTS_VALUE, MP_NOPTS_VALUE);
     mp_mutex_unlock(&osd->lock);
 }
 

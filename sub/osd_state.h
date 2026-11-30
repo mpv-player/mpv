@@ -73,7 +73,7 @@ struct osd_object {
     // OSDTYPE_OSD / OSDTYPE_EXTERNAL
     int state_id;
     int shown_id;
-    struct osd_result result;
+    struct osd_result result, next_result;
     int result_change_id;
 
     int rendering;  // Number of threads that render the object
@@ -133,7 +133,7 @@ struct osd_state {
 
 // defined in osd_libass.c
 bool osd_object_prepare(struct osd_state *osd, struct osd_object *obj,
-                        struct mp_osd_res *res);
+                        struct mp_osd_res *res, bool staged);
 struct sub_bitmaps *osd_object_render(struct osd_object *obj, struct mp_osd_res *res,
                                       int format, bool changed);
 void osd_destroy_backend(struct osd_state *osd);

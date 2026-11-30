@@ -519,11 +519,12 @@ static void update_progbar(struct osd_state *osd, struct osd_object *obj,
 }
 
 static void update_osd(struct osd_state *osd, struct osd_object *obj,
-                       struct mp_osd_res *res)
+                       struct mp_osd_res *res, bool staged)
 {
     clear_ass(&obj->ass);
-    update_osd_text(osd, obj, res, obj->text);
-    update_progbar(osd, obj, res, &obj->progbar_state);
+    update_osd_text(osd, obj, res, staged && obj->staged_text ? obj->staged_text : obj->text);
+    update_progbar(osd, obj, res, staged && obj->staged_progbar ? &obj->staged_progbar_state
+                                                                 : &obj->progbar_state);
 }
 
 static void update_external(struct osd_state *osd, struct mp_osd_res *res,
@@ -712,13 +713,14 @@ static void append_ass(struct ass_state *ass, struct mp_osd_res *res,
     }
 }
 
-// Called locked by the thread that renders the object. Returns whether the
-// images to pack changed in a way libass does not tell.
+// Called locked by the thread that renders the object. staged selects the
+// staged OSD text and bar. Returns whether the images to pack changed in a way
+// libass does not tell.
 bool osd_object_prepare(struct osd_state *osd, struct osd_object *obj,
-                        struct mp_osd_res *res)
+                        struct mp_osd_res *res, bool staged)
 {
     if (obj->type == OSDTYPE_OSD)
-        update_osd(osd, obj, res);
+        update_osd(osd, obj, res, staged);
 
     if (!obj->sub_packer)
         obj->sub_packer = mp_sub_packer_alloc(obj);
