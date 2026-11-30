@@ -694,8 +694,9 @@ static void append_ass(struct ass_state *ass, struct mp_osd_res *res,
     }
 }
 
-struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd, struct osd_object *obj,
-                                           struct mp_osd_res *res, int format)
+// Returns whether the images to pack changed in a way libass does not tell.
+bool osd_object_prepare(struct osd_state *osd, struct osd_object *obj,
+                        struct mp_osd_res *res)
 {
     if (obj->type == OSDTYPE_OSD)
         update_osd(osd, obj, res);
@@ -703,9 +704,8 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd, struct osd_obj
     if (!obj->sub_packer)
         obj->sub_packer = mp_sub_packer_alloc(obj);
 
-    MP_TARRAY_GROW(obj, obj->ass_imgs, obj->num_externals + 1);
-
-    append_ass(&obj->ass, res, &obj->ass_imgs[0], &obj->changed);
+    obj->num_ass_states = 0;
+    MP_TARRAY_APPEND(obj, obj->ass_states, obj->num_ass_states, &obj->ass);
     for (int n = 0; n < obj->num_externals; n++) {
         struct osd_external *ext = obj->externals[n];
         if (ext->update) {
@@ -714,17 +714,26 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd, struct osd_obj
         }
         if (ext->ov.hidden) {
             update_playres(&ext->ass, res);
-            obj->ass_imgs[n + 1] = NULL;
         } else {
-            append_ass(&ext->ass, res, &obj->ass_imgs[n + 1], &obj->changed);
+            MP_TARRAY_APPEND(obj, obj->ass_states, obj->num_ass_states, &ext->ass);
         }
     }
+    MP_TARRAY_GROW(obj, obj->ass_imgs, obj->num_ass_states);
+
+    bool changed = obj->changed;
+    obj->changed = false;
+    return changed;
+}
+
+struct sub_bitmaps *osd_object_render(struct osd_object *obj, struct mp_osd_res *res,
+                                      int format, bool changed)
+{
+    for (int n = 0; n < obj->num_ass_states; n++)
+        append_ass(obj->ass_states[n], res, &obj->ass_imgs[n], &changed);
 
     struct sub_bitmaps out_imgs = {0};
-    mp_sub_packer_pack_ass(obj->sub_packer, obj->ass_imgs, obj->num_externals + 1,
-                       obj->changed, false, format, &out_imgs);
-
-    obj->changed = false;
+    mp_sub_packer_pack_ass(obj->sub_packer, obj->ass_imgs, obj->num_ass_states,
+                           changed, false, format, &out_imgs);
 
     return sub_bitmaps_copy(&obj->copy_cache, &out_imgs);
 }

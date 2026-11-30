@@ -85,7 +85,10 @@ struct osd_object {
     struct ass_state ass;
     struct mp_sub_packer *sub_packer;
     struct sub_bitmap_copy_cache *copy_cache;
+    // The tracks of a render and their images
+    struct ass_state **ass_states;
     struct ass_image **ass_imgs;
+    int num_ass_states;
 };
 
 struct osd_external {
@@ -115,8 +118,10 @@ struct osd_state {
 };
 
 // defined in osd_libass.c
-struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd, struct osd_object *obj,
-                                           struct mp_osd_res *res, int format);
+bool osd_object_prepare(struct osd_state *osd, struct osd_object *obj,
+                        struct mp_osd_res *res);
+struct sub_bitmaps *osd_object_render(struct osd_object *obj, struct mp_osd_res *res,
+                                      int format, bool changed);
 void osd_destroy_backend(struct osd_state *osd);
 
 #endif
