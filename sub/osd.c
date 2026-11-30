@@ -204,6 +204,7 @@ void osd_free(struct osd_state *osd)
     talloc_free(osd->objs[OSDTYPE_OSD]->result.imgs);
     talloc_free(osd->objs[OSDTYPE_OSD]->next_result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL]->result.imgs);
+    talloc_free(osd->objs[OSDTYPE_EXTERNAL]->next_result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL2]->image_overlay);
     talloc_free(osd->objs[OSDTYPE_DISC_MENU]->image_overlay);
     mp_cond_destroy(&osd->wakeup);
@@ -236,6 +237,9 @@ void osd_take_staged(struct osd_state *osd)
     }
     obj->shown_id = obj->state_id;
     take_next_result(obj);
+    struct osd_object *ext = osd->objs[OSDTYPE_EXTERNAL];
+    ext->shown_id = 0;
+    take_next_result(ext);
     mp_mutex_unlock(&osd->lock);
 }
 
@@ -517,6 +521,9 @@ void osd_stage_frame(struct osd_state *osd, double pts, double next_pts)
         osd_object_render_ahead(osd, osd->objs[OSDTYPE_SUB2], pts, next_pts);
     }
     osd_object_render_ahead(osd, osd->objs[OSDTYPE_OSD], MP_NOPTS_VALUE, MP_NOPTS_VALUE);
+    struct osd_object *ext = osd->objs[OSDTYPE_EXTERNAL];
+    if (osd->opts->osd_thread)
+        ext->shown_id = ext->state_id;
     mp_mutex_unlock(&osd->lock);
 }
 
@@ -526,6 +533,13 @@ static bool request_job(struct osd_state *osd, struct osd_object *obj,
 {
     if (has_result(obj, req))
         return true;
+    // Drop late renders if the external overlay has been updated.
+    if (obj->type == OSDTYPE_EXTERNAL && obj->shown_id) {
+        obj->shown_id = 0;
+        take_next_result(obj);
+        if (has_result(obj, req))
+            return true;
+    }
     if (queue_job(osd, obj)) {
         obj->want = *req;
         obj->wanted = true;
