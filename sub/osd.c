@@ -28,6 +28,7 @@
 #include "osdep/timer.h"
 
 #include "mpv_talloc.h"
+#include "misc/thread_pool.h"
 #include "options/m_config.h"
 #include "options/options.h"
 #include "common/global.h"
@@ -168,11 +169,16 @@ struct osd_state *osd_create(struct mpv_global *global)
         .stats = stats_ctx_create(osd, global, "osd"),
     };
     mp_mutex_init(&osd->lock);
+    mp_cond_init(&osd->wakeup);
     osd->opts = osd->opts_cache->opts;
+    // The two subtitle tracks, the OSD and the script overlays have one job
+    // each at most.
+    osd->pool = mp_thread_pool_create(osd, 0, 0, 4);
 
     for (int n = 0; n < MAX_OSD_PARTS; n++) {
         struct osd_object *obj = talloc(osd, struct osd_object);
         *obj = (struct osd_object) {
+            .osd = osd,
             .type = n,
             .text = talloc_strdup(obj, ""),
             .progbar_state = {.type = -1},
@@ -193,11 +199,13 @@ void osd_free(struct osd_state *osd)
 {
     if (!osd)
         return;
+    talloc_free(osd->pool);
     osd_destroy_backend(osd);
     talloc_free(osd->objs[OSDTYPE_OSD]->result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL]->result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL2]->image_overlay);
     talloc_free(osd->objs[OSDTYPE_DISC_MENU]->image_overlay);
+    mp_cond_destroy(&osd->wakeup);
     mp_mutex_destroy(&osd->lock);
     talloc_free(osd);
 }
@@ -339,15 +347,26 @@ static int shown_state(struct osd_object *obj)
     return obj->shown_id ? obj->shown_id : obj->state_id;
 }
 
+// Called locked. Whether what the request asks for is rendered.
 static bool has_result(struct osd_object *obj, struct osd_request *req)
 {
+    // A render without a time is not kept.
+    if (obj->is_sub) {
+        return !obj->sub || req->pts == MP_NOPTS_VALUE ||
+               sub_has_bitmaps(obj->sub, req->res, req->format, req->pts);
+    }
     struct osd_result *r = &obj->result;
-    return r->id == req->id && r->format == req->format && osd_res_equals(r->res, req->res);
+    // A newer state stands for the one asked for, a state can change faster
+    // than it is rendered.
+    return r->id >= req->id && r->format == req->format && osd_res_equals(r->res, req->res);
 }
 
 static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
                               struct osd_request *req)
 {
+    // The tracks are built from the newest state of the script overlays and
+    // from the state of the OSD that the frame of the VO shows.
+    int id = obj->type == OSDTYPE_OSD ? obj->shown_id : obj->state_id;
     bool changed = osd_object_prepare(osd, obj, &req->res);
     struct sub_bitmaps *imgs = osd_object_render(obj, &req->res, req->format, changed);
     if (imgs) {
@@ -355,7 +374,79 @@ static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
         imgs->change_id = obj->result_change_id;
     }
     talloc_free(obj->result.imgs);
-    obj->result = (struct osd_result){imgs, req->res, req->format, req->id};
+    obj->result = (struct osd_result){imgs, req->res, req->format, id};
+    mp_cond_broadcast(&osd->wakeup);
+}
+
+static struct sub_bitmaps *render_sub_object(struct osd_state *osd, struct osd_object *obj,
+                                             struct mp_osd_res res, int format, double pts)
+{
+    struct dec_sub *sub = obj->sub;
+    if (!sub)
+        return NULL;
+
+    struct sub_bitmaps *imgs = sub_get_bitmaps(sub, res, format, pts);
+    mp_cond_broadcast(&osd->wakeup);
+    return imgs;
+}
+
+// What the job renders next
+static bool next_request(struct osd_object *obj, struct osd_request *req)
+{
+    do {
+        if (obj->wanted) {
+            obj->wanted = false;
+            *req = obj->want;
+        } else {
+            return false;
+        }
+    } while (has_result(obj, req));
+    return true;
+}
+
+static void run_job(void *ptr)
+{
+    struct osd_object *obj = ptr;
+    struct osd_state *osd = obj->osd;
+    struct osd_request req;
+
+    mp_mutex_lock(&osd->lock);
+    while (next_request(obj, &req)) {
+        if (obj->is_sub)
+            talloc_free(render_sub_object(osd, obj, req.res, req.format, req.pts));
+        else
+            render_osd_object(osd, obj, &req);
+    }
+    obj->job = false;
+    mp_mutex_unlock(&osd->lock);
+}
+
+static bool queue_job(struct osd_state *osd, struct osd_object *obj)
+{
+    if (!obj->job && osd->opts->osd_thread)
+        obj->job = mp_thread_pool_queue(osd->pool, run_job, obj);
+    return obj->job;
+}
+
+// Called locked. Render or return a result if available.
+static bool request_job(struct osd_state *osd, struct osd_object *obj,
+                        struct osd_request *req)
+{
+    if (has_result(obj, req))
+        return true;
+    if (queue_job(osd, obj)) {
+        obj->want = *req;
+        obj->wanted = true;
+    }
+    return false;
+}
+
+// Called locked. Without threads this returns at once and the caller renders.
+static void wait_job(struct osd_state *osd, struct osd_object *obj,
+                     struct osd_request *req)
+{
+    while (!request_job(osd, obj, req) && obj->job)
+        mp_cond_wait(&osd->wakeup, &osd->lock);
 }
 
 static struct sub_bitmaps *render_object(struct osd_state *osd,
@@ -368,12 +459,13 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
         format = SUBBITMAP_BGRA;
 
     struct sub_bitmaps *res = NULL;
+    struct osd_request req = {osdres, format, shown_state(obj), video_pts};
 
     check_obj_resize(osd, osdres, obj);
 
     if (obj->is_sub) {
-        if (obj->sub)
-            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
+        wait_job(osd, obj, &req);
+        res = render_sub_object(osd, obj, osdres, format, video_pts);
     } else if (obj->type == OSDTYPE_EXTERNAL2 ||
                obj->type == OSDTYPE_DISC_MENU) {
         if (obj->image_overlay && obj->image_overlay->format) {
@@ -381,7 +473,7 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
             obj->image_overlay->change_id = 0;
         }
     } else {
-        struct osd_request req = {osdres, format, shown_state(obj)};
+        wait_job(osd, obj, &req);
         if (!has_result(obj, &req))
             render_osd_object(osd, obj, &req);
         res = sub_bitmaps_copy(NULL, obj->result.imgs);

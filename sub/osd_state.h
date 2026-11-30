@@ -45,9 +45,11 @@ struct osd_request {
     struct mp_osd_res res;
     int format;
     int id;     // state of the OSD or of the script overlays
+    double pts; // of the video frame, for the subtitles
 };
 
 struct osd_object {
+    struct osd_state *osd;
     int type; // OSDTYPE_*
     bool is_sub;
 
@@ -74,6 +76,10 @@ struct osd_object {
     struct osd_result result;
     int result_change_id;
 
+    bool job;       // The job that renders the object is queued or running
+    bool wanted;    // A draw asked for want, the job renders it next
+    struct osd_request want;
+
     // VO cache state
     int vo_change_id;
     int last_change_id;
@@ -99,6 +105,8 @@ struct osd_external {
 
 struct osd_state {
     mp_mutex lock;
+    mp_cond wakeup; // A render of an object is done.
+    struct mp_thread_pool *pool;
 
     struct osd_object *objs[MAX_OSD_PARTS];
 
