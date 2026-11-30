@@ -550,6 +550,12 @@ static void update_external(struct osd_state *osd, struct osd_object *obj,
     }
 }
 
+static void overlays_changed(struct osd_state *osd, struct osd_object *obj)
+{
+    obj->changed = true;
+    osd->want_redraw_notification = true;
+}
+
 static int cmp_zorder(const void *pa, const void *pb)
 {
     const struct osd_external *a = *(struct osd_external **)pa;
@@ -586,19 +592,15 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
     struct osd_external *entry = obj->externals[index];
 
     if (!ov->format) {
-        if (!entry->ov.hidden) {
-            obj->changed = true;
-            osd->want_redraw_notification = true;
-        }
+        if (!entry->ov.hidden)
+            overlays_changed(osd, obj);
         destroy_external(entry);
         MP_TARRAY_REMOVE_AT(obj->externals, obj->num_externals, index);
         goto done;
     }
 
-    if (!entry->ov.hidden || !ov->hidden) {
-        obj->changed = true;
-        osd->want_redraw_notification = true;
-    }
+    if (!entry->ov.hidden || !ov->hidden)
+        overlays_changed(osd, obj);
 
     entry->ov.format = ov->format;
     if (!entry->ov.data)
@@ -653,8 +655,7 @@ void osd_set_external_remove_owner(struct osd_state *osd, void *owner)
         if (e->ov.owner == owner) {
             destroy_external(e);
             MP_TARRAY_REMOVE_AT(obj->externals, obj->num_externals, n);
-            obj->changed = true;
-            osd->want_redraw_notification = true;
+            overlays_changed(osd, obj);
         }
     }
     mp_mutex_unlock(&osd->lock);
