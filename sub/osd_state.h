@@ -91,6 +91,7 @@ struct osd_object {
     bool vo_had_output;
     int vo_draws;   // Draws that nothing was rendered ahead for yet, 2 at most
     int vo_asked;   // Renders ahead that were asked for since the last draw
+    int vo_prefetched_id;   // State osd_prefetch() asked for, for the draw after it
 
     // Internally used by osd_libass.c
     bool changed;

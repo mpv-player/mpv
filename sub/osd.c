@@ -582,6 +582,9 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
 {
     struct sub_bitmaps *res = NULL;
     struct osd_request req = {osdres, format, shown_state(obj), video_pts};
+    if (obj->vo_prefetched_id)
+        req.id = obj->vo_prefetched_id;
+    obj->vo_prefetched_id = 0;
 
     check_obj_resize(osd, osdres, obj);
     obj->vo_format = format;
@@ -690,6 +693,39 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
 
     mp_mutex_unlock(&osd->lock);
     return list;
+}
+
+bool osd_prefetch(struct osd_state *osd, struct mp_osd_res res,
+                  double video_pts, int draw_flags,
+                  const bool formats[SUBBITMAP_COUNT])
+{
+    mp_mutex_lock(&osd->lock);
+
+    double force_video_pts = atomic_load(&osd->force_video_pts);
+    if (force_video_pts != MP_NOPTS_VALUE)
+        video_pts = force_video_pts;
+
+    int format = get_format(osd, formats);
+    bool ready = true;
+
+    for (int n = 0; n < MAX_OSD_PARTS; n++) {
+        struct osd_object *obj = osd->objs[n];
+
+        if (!is_drawn(osd, obj, draw_flags))
+            continue;
+        // The image overlays are not rendered.
+        if (obj->type == OSDTYPE_EXTERNAL2 || obj->type == OSDTYPE_DISC_MENU)
+            continue;
+
+        struct osd_request req = {res, format, shown_state(obj), video_pts};
+        ready &= request_job(osd, obj, &req);
+        // Without threads the draw renders what is the newest state then.
+        if (osd->opts->osd_thread)
+            obj->vo_prefetched_id = req.id;
+    }
+
+    mp_mutex_unlock(&osd->lock);
+    return ready;
 }
 
 // Warning: this function should be considered legacy. Use osd_render() instead.
