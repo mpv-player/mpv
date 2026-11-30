@@ -987,6 +987,8 @@ void vo_queue_frame(struct vo *vo, struct vo_frame *frame)
            (!in->current_frame || in->current_frame->num_vsyncs < 1));
     in->hasframe = true;
     frame->frame_id = ++(in->current_frame_id);
+    osd_stage_frame(vo->osd, frame->current->pts,
+                    frame->num_frames > 1 ? frame->frames[1]->pts : MP_NOPTS_VALUE);
     in->frame_queued = frame;
     in->wakeup_pts = frame->display_synced
                    ? 0 : frame->pts + MPMAX(frame->duration, 0);

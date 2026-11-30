@@ -80,12 +80,17 @@ struct osd_object {
     bool job;       // The job that renders the object is queued or running
     bool wanted;    // A draw asked for want, the job renders it next
     struct osd_request want;
+    struct osd_request ahead[2];    // What the job renders for the next frames
+    int num_ahead;
 
     // VO cache state
     int vo_change_id;
     int last_change_id;
     struct mp_osd_res vo_res;
+    int vo_format;
     bool vo_had_output;
+    int vo_draws;   // Draws that nothing was rendered ahead for yet, 2 at most
+    int vo_asked;   // Renders ahead that were asked for since the last draw
 
     // Internally used by osd_libass.c
     bool changed;
@@ -135,5 +140,7 @@ void osd_destroy_backend(struct osd_state *osd);
 
 void osd_object_render_begin(struct osd_state *osd, struct osd_object *obj);
 void osd_object_render_end(struct osd_state *osd, struct osd_object *obj);
+void osd_object_render_ahead(struct osd_state *osd, struct osd_object *obj,
+                             double pts, double next_pts);
 
 #endif

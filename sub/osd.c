@@ -426,13 +426,16 @@ static struct sub_bitmaps *render_sub_object(struct osd_state *osd, struct osd_o
     return imgs;
 }
 
-// What the job renders next
+// What the job renders next. A result that a draw waits for comes first.
 static bool next_request(struct osd_object *obj, struct osd_request *req)
 {
     do {
         if (obj->wanted) {
             obj->wanted = false;
             *req = obj->want;
+        } else if (obj->num_ahead) {
+            *req = obj->ahead[0];
+            MP_TARRAY_REMOVE_AT(obj->ahead, obj->num_ahead, 0);
         } else {
             return false;
         }
@@ -462,6 +465,38 @@ static bool queue_job(struct osd_state *osd, struct osd_object *obj)
     if (!obj->job && osd->opts->osd_thread)
         obj->job = mp_thread_pool_queue(osd->pool, run_job, obj);
     return obj->job;
+}
+
+// Called locked. Pre-render next frame if possible.
+void osd_object_render_ahead(struct osd_state *osd, struct osd_object *obj,
+                             double pts, double next_pts)
+{
+    struct osd_request req = {obj->vo_res, obj->vo_format, obj->state_id, pts};
+    struct osd_request next = req;
+    next.pts = next_pts;
+    if (has_result(obj, &req) && has_result(obj, &next))
+        return;
+    obj->vo_asked += 1;
+    if (!obj->vo_draws || !queue_job(osd, obj))
+        return;
+    obj->vo_draws -= 1;
+    obj->ahead[0] = req;
+    obj->ahead[1] = next;
+    obj->num_ahead = next_pts != MP_NOPTS_VALUE ? 2 : 1;
+}
+
+void osd_stage_frame(struct osd_state *osd, double pts, double next_pts)
+{
+    mp_mutex_lock(&osd->lock);
+    double force_video_pts = atomic_load(&osd->force_video_pts);
+    if (force_video_pts != MP_NOPTS_VALUE)
+        pts = next_pts = force_video_pts;
+    // A filter that draws the subtitles has drawn them for these frames.
+    if (!osd->render_subs_in_filter) {
+        osd_object_render_ahead(osd, osd->objs[OSDTYPE_SUB], pts, next_pts);
+        osd_object_render_ahead(osd, osd->objs[OSDTYPE_SUB2], pts, next_pts);
+    }
+    mp_mutex_unlock(&osd->lock);
 }
 
 // Called locked. Render or return a result if available.
@@ -498,6 +533,15 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
     struct osd_request req = {osdres, format, shown_state(obj), video_pts};
 
     check_obj_resize(osd, osdres, obj);
+    obj->vo_format = format;
+    // A draw pays for one render ahead, unless the object changed more than
+    // once since the draw before and this draw does not find its result. It
+    // changes faster than it is drawn then, and a render ahead would only be
+    // in the way of the one a draw asks for. Two can be paid for, the player
+    // is up to a frame ahead of the draws.
+    if (obj->vo_asked < 2 || has_result(obj, &req))
+        obj->vo_draws = MPMIN(obj->vo_draws + 1, 2);
+    obj->vo_asked = 0;
 
     if (obj->is_sub) {
         wait_job(osd, obj, &req);
