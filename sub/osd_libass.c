@@ -557,6 +557,7 @@ static void overlays_changed(struct osd_state *osd, struct osd_object *obj)
     obj->changed = true;
     obj->state_id += 1;
     osd->want_redraw_notification = true;
+    osd_object_render_ahead(osd, obj, MP_NOPTS_VALUE, MP_NOPTS_VALUE);
 }
 
 static int cmp_zorder(const void *pa, const void *pb)
