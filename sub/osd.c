@@ -176,6 +176,7 @@ struct osd_state *osd_create(struct mpv_global *global)
             .type = n,
             .text = talloc_strdup(obj, ""),
             .progbar_state = {.type = -1},
+            .state_id = 1,
             .vo_change_id = 1,
         };
         osd->objs[n] = obj;
@@ -183,6 +184,7 @@ struct osd_state *osd_create(struct mpv_global *global)
 
     osd->objs[OSDTYPE_SUB]->is_sub = true;
     osd->objs[OSDTYPE_SUB2]->is_sub = true;
+    osd->objs[OSDTYPE_OSD]->shown_id = 1;
 
     return osd;
 }
@@ -192,6 +194,8 @@ void osd_free(struct osd_state *osd)
     if (!osd)
         return;
     osd_destroy_backend(osd);
+    talloc_free(osd->objs[OSDTYPE_OSD]->result.imgs);
+    talloc_free(osd->objs[OSDTYPE_EXTERNAL]->result.imgs);
     talloc_free(osd->objs[OSDTYPE_EXTERNAL2]->image_overlay);
     talloc_free(osd->objs[OSDTYPE_DISC_MENU]->image_overlay);
     mp_mutex_destroy(&osd->lock);
@@ -213,6 +217,7 @@ void osd_take_staged(struct osd_state *osd)
         obj->staged_progbar = false;
         obj->osd_changed = true;
     }
+    obj->shown_id = obj->state_id;
     mp_mutex_unlock(&osd->lock);
 }
 
@@ -225,6 +230,7 @@ void osd_set_text(struct osd_state *osd, const char *text)
     if (strcmp(osd_obj->staged_text ? osd_obj->staged_text : osd_obj->text, text) != 0) {
         talloc_free(osd_obj->staged_text);
         osd_obj->staged_text = talloc_strdup(osd_obj, text);
+        osd_obj->state_id += 1;
         osd->want_redraw_notification = true;
     }
     mp_mutex_unlock(&osd->lock);
@@ -287,6 +293,7 @@ void osd_set_progbar(struct osd_state *osd, struct osd_progbar_state *s)
     if (s->num_stops)
         memcpy(bar->stops, s->stops, sizeof(bar->stops[0]) * s->num_stops);
     osd_obj->staged_progbar = true;
+    osd_obj->state_id += 1;
     osd->want_redraw_notification = true;
     mp_mutex_unlock(&osd->lock);
 }
@@ -330,6 +337,29 @@ void osd_resize(struct osd_state *osd, struct mp_osd_res res)
     mp_mutex_unlock(&osd->lock);
 }
 
+static int shown_state(struct osd_object *obj)
+{
+    return obj->shown_id ? obj->shown_id : obj->state_id;
+}
+
+static bool has_result(struct osd_object *obj, struct osd_request *req)
+{
+    struct osd_result *r = &obj->result;
+    return r->id == req->id && r->format == req->format && osd_res_equals(r->res, req->res);
+}
+
+static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
+                              struct osd_request *req)
+{
+    struct sub_bitmaps *imgs = osd_object_get_bitmaps(osd, obj, req->format);
+    if (imgs) {
+        obj->result_change_id += imgs->change_id;
+        imgs->change_id = obj->result_change_id;
+    }
+    talloc_free(obj->result.imgs);
+    obj->result = (struct osd_result){imgs, req->res, req->format, req->id};
+}
+
 static struct sub_bitmaps *render_object(struct osd_state *osd,
                                          struct osd_object *obj,
                                          struct mp_osd_res osdres, double video_pts,
@@ -353,7 +383,10 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
             obj->image_overlay->change_id = 0;
         }
     } else {
-        res = osd_object_get_bitmaps(osd, obj, format);
+        struct osd_request req = {osdres, format, shown_state(obj)};
+        if (!has_result(obj, &req))
+            render_osd_object(osd, obj, &req);
+        res = sub_bitmaps_copy(NULL, obj->result.imgs);
     }
 
     if (obj->vo_had_output != !!res) {
@@ -362,7 +395,7 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
     }
 
     if (res) {
-        if (!obj->is_sub) {
+        if (obj->type == OSDTYPE_EXTERNAL2 || obj->type == OSDTYPE_DISC_MENU) {
             obj->vo_change_id += res->change_id;
         } else {
             obj->vo_change_id += res->change_id != obj->last_change_id;
@@ -526,6 +559,7 @@ void osd_changed(struct osd_state *osd)
 {
     mp_mutex_lock(&osd->lock);
     osd->objs[OSDTYPE_OSD]->osd_changed = true;
+    osd->objs[OSDTYPE_OSD]->state_id += 1;
     osd->want_redraw_notification = true;
     // Done here for a lack of a better place.
     m_config_cache_update(osd->opts_cache);

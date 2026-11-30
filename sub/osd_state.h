@@ -34,6 +34,20 @@ struct ass_state {
     bool imgs_valid;
 };
 
+// A kept render of a state of the OSD or of the script overlays
+struct osd_result {
+    struct sub_bitmaps *imgs;
+    struct mp_osd_res res;
+    int format;
+    int id;
+};
+
+struct osd_request {
+    struct mp_osd_res res;
+    int format;
+    int id;     // state of the OSD or of the script overlays
+};
+
 struct osd_object {
     int type; // OSDTYPE_*
     bool is_sub;
@@ -55,6 +69,12 @@ struct osd_object {
 
     // OSDTYPE_EXTERNAL2 / OSDTYPE_DISC_MENU
     struct sub_bitmaps *image_overlay;
+
+    // OSDTYPE_OSD / OSDTYPE_EXTERNAL
+    int state_id;
+    int shown_id;
+    struct osd_result result;
+    int result_change_id;
 
     // VO cache state
     int vo_change_id;

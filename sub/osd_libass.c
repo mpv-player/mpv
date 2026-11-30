@@ -553,6 +553,7 @@ static void update_external(struct osd_state *osd, struct osd_object *obj,
 static void overlays_changed(struct osd_state *osd, struct osd_object *obj)
 {
     obj->changed = true;
+    obj->state_id += 1;
     osd->want_redraw_notification = true;
 }
 
