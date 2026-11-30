@@ -348,7 +348,7 @@ static bool has_result(struct osd_object *obj, struct osd_request *req)
 static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
                               struct osd_request *req)
 {
-    struct sub_bitmaps *imgs = osd_object_get_bitmaps(osd, obj, req->format);
+    struct sub_bitmaps *imgs = osd_object_get_bitmaps(osd, obj, &req->res, req->format);
     if (imgs) {
         obj->result_change_id += imgs->change_id;
         imgs->change_id = obj->result_change_id;
