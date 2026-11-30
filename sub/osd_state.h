@@ -133,4 +133,7 @@ struct sub_bitmaps *osd_object_render(struct osd_object *obj, struct mp_osd_res 
                                       int format, bool changed);
 void osd_destroy_backend(struct osd_state *osd);
 
+void osd_object_render_begin(struct osd_state *osd, struct osd_object *obj);
+void osd_object_render_end(struct osd_state *osd, struct osd_object *obj);
+
 #endif

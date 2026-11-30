@@ -596,8 +596,11 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
     if (!ov->format) {
         if (!entry->ov.hidden)
             overlays_changed(osd, obj);
-        destroy_external(entry);
         MP_TARRAY_REMOVE_AT(obj->externals, obj->num_externals, index);
+        // A render that is under way may use its track.
+        osd_object_render_begin(osd, obj);
+        destroy_external(entry);
+        osd_object_render_end(osd, obj);
         goto done;
     }
 
@@ -622,6 +625,9 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
     }
 
     if (ov->out_rc) {
+        // The bounds are rendered here, with the track that a render of the
+        // overlays uses as well. That render may have built it already.
+        osd_object_render_begin(osd, obj);
         struct mp_osd_res vo_res = obj->vo_res;
         // Defined fallback if VO has not drawn this yet
         if (vo_res.w < 1 || vo_res.h < 1) {
@@ -637,12 +643,19 @@ void osd_set_external(struct osd_state *osd, struct osd_external_ass *ov)
                 vo_res.h = 720;
         }
 
-        update_external(osd, &vo_res, entry);
-        entry->update = false;
+        if (entry->update) {
+            update_external(osd, &vo_res, entry);
+            entry->update = false;
+        }
+        mp_mutex_unlock(&osd->lock);
+
         ASS_Image *img_list = NULL;
         append_ass(&entry->ass, &vo_res, &img_list, NULL);
 
         mp_ass_get_bb(img_list, entry->ass.track, &vo_res, ov->out_rc);
+
+        mp_mutex_lock(&osd->lock);
+        osd_object_render_end(osd, obj);
     }
 
 done:
@@ -656,9 +669,14 @@ void osd_set_external_remove_owner(struct osd_state *osd, void *owner)
     for (int n = obj->num_externals - 1; n >= 0; n--) {
         struct osd_external *e = obj->externals[n];
         if (e->ov.owner == owner) {
-            destroy_external(e);
             MP_TARRAY_REMOVE_AT(obj->externals, obj->num_externals, n);
             overlays_changed(osd, obj);
+            // A render that is under way may use its track. The list can
+            // change while this waits for it.
+            osd_object_render_begin(osd, obj);
+            destroy_external(e);
+            osd_object_render_end(osd, obj);
+            n = obj->num_externals;
         }
     }
     mp_mutex_unlock(&osd->lock);
@@ -694,7 +712,8 @@ static void append_ass(struct ass_state *ass, struct mp_osd_res *res,
     }
 }
 
-// Returns whether the images to pack changed in a way libass does not tell.
+// Called locked by the thread that renders the object. Returns whether the
+// images to pack changed in a way libass does not tell.
 bool osd_object_prepare(struct osd_state *osd, struct osd_object *obj,
                         struct mp_osd_res *res)
 {
@@ -725,6 +744,7 @@ bool osd_object_prepare(struct osd_state *osd, struct osd_object *obj,
     return changed;
 }
 
+// Called by the thread that renders the object, which needs no lock for it.
 struct sub_bitmaps *osd_object_render(struct osd_object *obj, struct mp_osd_res *res,
                                       int format, bool changed)
 {

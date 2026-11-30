@@ -363,21 +363,44 @@ static bool has_result(struct osd_object *obj, struct osd_request *req)
     return r->id >= req->id && r->format == req->format && osd_res_equals(r->res, req->res);
 }
 
-static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
-                              struct osd_request *req)
+// Called locked. The libass state of the OSD and of the script overlays has
+// one user at a time.
+void osd_object_render_begin(struct osd_state *osd, struct osd_object *obj)
 {
+    while (obj->rendering)
+        mp_cond_wait(&osd->wakeup, &osd->lock);
+    obj->rendering += 1;
+}
+
+void osd_object_render_end(struct osd_state *osd, struct osd_object *obj)
+{
+    obj->rendering -= 1;
+    mp_cond_broadcast(&osd->wakeup);
+}
+
+// Called locked, see render_sub_object() for unlock.
+static void render_osd_object(struct osd_state *osd, struct osd_object *obj,
+                              struct osd_request *req, bool unlock)
+{
+    osd_object_render_begin(osd, obj);
     // The tracks are built from the newest state of the script overlays and
     // from the state of the OSD that the frame of the VO shows.
     int id = obj->type == OSDTYPE_OSD ? obj->shown_id : obj->state_id;
     bool changed = osd_object_prepare(osd, obj, &req->res);
+    if (unlock)
+        mp_mutex_unlock(&osd->lock);
+
     struct sub_bitmaps *imgs = osd_object_render(obj, &req->res, req->format, changed);
+
+    if (unlock)
+        mp_mutex_lock(&osd->lock);
     if (imgs) {
         obj->result_change_id += imgs->change_id;
         imgs->change_id = obj->result_change_id;
     }
     talloc_free(obj->result.imgs);
     obj->result = (struct osd_result){imgs, req->res, req->format, id};
-    mp_cond_broadcast(&osd->wakeup);
+    osd_object_render_end(osd, obj);
 }
 
 // Called locked. A job releases the lock while it renders. A draw keeps it, so
@@ -428,7 +451,7 @@ static void run_job(void *ptr)
         if (obj->is_sub)
             talloc_free(render_sub_object(osd, obj, req.res, req.format, req.pts, true));
         else
-            render_osd_object(osd, obj, &req);
+            render_osd_object(osd, obj, &req, true);
     }
     obj->job = false;
     mp_mutex_unlock(&osd->lock);
@@ -488,7 +511,7 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
     } else {
         wait_job(osd, obj, &req);
         if (!has_result(obj, &req))
-            render_osd_object(osd, obj, &req);
+            render_osd_object(osd, obj, &req, false);
         res = sub_bitmaps_copy(NULL, obj->result.imgs);
     }
 
