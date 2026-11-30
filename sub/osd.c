@@ -210,12 +210,10 @@ void osd_take_staged(struct osd_state *osd)
         talloc_free(obj->text);
         obj->text = obj->staged_text;
         obj->staged_text = NULL;
-        obj->osd_changed = true;
     }
     if (obj->staged_progbar) {
         MPSWAP(struct osd_progbar_state, obj->progbar_state, obj->staged_progbar_state);
         obj->staged_progbar = false;
-        obj->osd_changed = true;
     }
     obj->shown_id = obj->state_id;
     mp_mutex_unlock(&osd->lock);
@@ -314,7 +312,6 @@ static void check_obj_resize(struct osd_state *osd, struct mp_osd_res res,
 {
     if (!osd_res_equals(res, obj->vo_res)) {
         obj->vo_res = res;
-        obj->osd_changed = true;
         mp_client_broadcast_event_external(osd->global->client_api,
                                            MP_EVENT_WIN_RESIZE, NULL);
     }
@@ -558,7 +555,6 @@ struct mp_osd_res osd_res_from_image_params(const struct mp_image_params *p)
 void osd_changed(struct osd_state *osd)
 {
     mp_mutex_lock(&osd->lock);
-    osd->objs[OSDTYPE_OSD]->osd_changed = true;
     osd->objs[OSDTYPE_OSD]->state_id += 1;
     osd->want_redraw_notification = true;
     // Done here for a lack of a better place.
