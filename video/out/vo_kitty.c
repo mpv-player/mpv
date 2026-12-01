@@ -48,7 +48,7 @@
 #define DEFAULT_WIDTH 80
 #define DEFAULT_HEIGHT 25
 
-#define KITTY_ESC_IMG        "\033_Ga=T,f=24,s=%d,v=%d,C=1,q=2,m=1;"
+#define KITTY_ESC_IMG        "\033_Ga=T,f=24,s=%d,v=%d,C=1,q=2,m=%d;"
 #define KITTY_ESC_IMG_SHM    "\033_Ga=T,t=s,f=24,s=%d,v=%d,C=1,q=2,m=1;%s"
 #define KITTY_ESC_CONTINUE   "\033_Gm=%d;"
 static const bstr KITTY_ESC_END = bstr0_lit("\033\\");
@@ -312,10 +312,9 @@ static void flip_page(struct vo *vo)
             return;
         }
 
-        append_asprintf_passthrough(p, cmd, KITTY_ESC_IMG,
-                                    vo->dwidth, vo->dheight);
-
         int output_size = p->output_size - 1;
+        append_asprintf_passthrough(p, cmd, KITTY_ESC_IMG,
+                                    vo->dwidth, vo->dheight, output_size > 4096);
         int offset = 0;
 
         for (; offset < output_size; ) {
@@ -329,15 +328,6 @@ static void flip_page(struct vo *vo)
             bstr_xappend(NULL, cmd, (bstr){p->output + offset, chunk});
             append_passthrough(p, cmd, KITTY_ESC_END);
             offset += chunk;
-        }
-
-        // When the data is less than or equal to chunk size the final packet
-        // isn't sent, i.e. an escape sequence with `m=0`.
-        // This ensures that an escape sequence with `m=0` is sent and
-        // terminals stay happy
-        if (offset == 0) {
-            append_asprintf_passthrough(p, cmd, KITTY_ESC_CONTINUE, 0);
-            append_passthrough(p, cmd, KITTY_ESC_END);
         }
     }
 
