@@ -42,6 +42,15 @@ struct mpv_node *node_array_add(struct mpv_node *dst, int format)
     return &list->values[list->num++];
 }
 
+void node_array_add_string(struct mpv_node *dst, const char *val)
+{
+    mp_assert(val);
+
+    struct mpv_node *entry = node_array_add(dst, MPV_FORMAT_NONE);
+    entry->format = MPV_FORMAT_STRING;
+    entry->u.string = talloc_strdup(dst->u.list, val);
+}
+
 // Add an entry to a MPV_FORMAT_NODE_MAP. Keep in mind that this does
 // not check for already existing entries under the same key.
 // m_option_type_node memory management rules apply.
