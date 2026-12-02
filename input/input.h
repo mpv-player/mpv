@@ -282,4 +282,8 @@ char *mp_json_encode_event(struct mpv_event *event);
 struct mpv_handle;
 char *mp_ipc_consume_next_command(struct mpv_handle *client, void *ctx, bstr *buf);
 
+// Load the files in msg received from another instance, which is a JSON object
+// of the form {"action": "<replace|append|insert-next>", "files": [...]}.
+void mp_ipc_load_instance_files(struct mpv_handle *client, bstr msg);
+
 #endif /* MPLAYER_INPUT_H */
