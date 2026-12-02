@@ -44,6 +44,8 @@ struct mp_ipc_ctx {
     struct mp_log *log;
     struct mp_client_api *client_api;
     const wchar_t *path;
+    // Accept files from other instances instead of JSON IPC clients.
+    bool instance;
 
     PSECURITY_DESCRIPTOR sd;
     // The first pipe instance, owned by the thread once it is started.
@@ -359,6 +361,80 @@ bool mp_ipc_start_anon_client(struct mp_ipc_ctx *ctx, struct mpv_handle *h,
     return false;
 }
 
+struct instance_client {
+    struct mpv_handle *client;
+    HANDLE h;
+};
+
+// Read the message of another instance until it closes the pipe, and load its
+// files.
+static MP_THREAD_VOID instance_client_thread(void *p)
+{
+    struct instance_client *arg = p;
+    struct mp_log *log = mp_client_get_log(arg->client);
+    bstr msg = {0};
+    OVERLAPPED ol = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+
+    mp_thread_set_name("ipc/instance");
+
+    while (ol.hEvent) {
+        char buf[4096];
+        DWORD r = 0;
+        DWORD err = async_read(arg->h, buf, sizeof(buf), &ol);
+        if (!err) {
+            // Don't let a client that never closes the pipe block this forever.
+            if (WaitForSingleObject(ol.hEvent, 10000) != WAIT_OBJECT_0) {
+                CancelIoEx(arg->h, &ol);
+                GetOverlappedResult(arg->h, &ol, &r, TRUE);
+                mp_err(log, "Timed out reading from pipe\n");
+                break;
+            }
+            if (!GetOverlappedResult(arg->h, &ol, &r, TRUE))
+                err = GetLastError();
+        }
+
+        if (err == ERROR_BROKEN_PIPE) {
+            mp_ipc_load_instance_files(arg->client, msg);
+            break;
+        }
+        if (err) {
+            mp_err(log, "Error reading from pipe: %s\n",
+                   mp_HRESULT_to_str(HRESULT_FROM_WIN32(err)));
+            break;
+        }
+
+        bstr_xappend(NULL, &msg, (bstr){buf, r});
+    }
+
+    talloc_free(msg.start);
+    if (ol.hEvent)
+        CloseHandle(ol.hEvent);
+    CloseHandle(arg->h);
+    mpv_destroy(arg->client);
+    talloc_free(arg);
+    MP_THREAD_RETURN();
+}
+
+static void ipc_start_instance_client(struct mp_ipc_ctx *ctx, HANDLE h)
+{
+    struct instance_client *arg = talloc_ptrtype(NULL, arg);
+    *arg = (struct instance_client){
+        .client = mp_new_client(ctx->client_api, "instance"),
+        .h = h,
+    };
+
+    mp_thread thread;
+    if (arg->client && !mp_thread_create(&thread, instance_client_thread, arg)) {
+        mp_thread_detach(thread);
+        return;
+    }
+
+    if (arg->client)
+        mpv_destroy(arg->client);
+    CloseHandle(h);
+    talloc_free(arg);
+}
+
 // Create a pipe instance that only the current user can connect to. Creating
 // the first instance fails if the pipe already exists.
 static HANDLE create_pipe(struct mp_ipc_ctx *ctx, bool first)
@@ -439,7 +515,11 @@ static MP_THREAD_VOID ipc_thread(void *p)
             goto done;
         }
 
-        ipc_start_client_json(arg, client_num++, client);
+        if (arg->instance) {
+            ipc_start_instance_client(arg, client);
+        } else {
+            ipc_start_client_json(arg, client_num++, client);
+        }
         client = NULL;
     }
 
@@ -575,4 +655,98 @@ void mp_uninit_ipc(struct mp_ipc_ctx *arg)
     // The thread closed it.
     arg->server = INVALID_HANDLE_VALUE;
     ipc_ctx_free(arg);
+}
+
+// Return whether the server end of the pipe was created by a process of the
+// same user as this one.
+static bool pipe_server_is_same_user(HANDLE h)
+{
+    ULONG pid;
+    if (!GetNamedPipeServerProcessId(h, &pid))
+        return false;
+
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return false;
+
+    char *server_sid = get_user_sid(process);
+    char *sid = get_user_sid(GetCurrentProcess());
+    bool same = server_sid && sid && !strcmp(server_sid, sid);
+
+    LocalFree(server_sid);
+    LocalFree(sid);
+    CloseHandle(process);
+    return same;
+}
+
+static bool send_data(HANDLE h, const char *data)
+{
+    size_t count = strlen(data);
+    while (count > 0) {
+        DWORD written;
+        if (!WriteFile(h, data, MPMIN(count, MAXDWORD), &written, NULL))
+            return false;
+        data  += written;
+        count -= written;
+    }
+
+    // Wait until the server has read everything before disconnecting. It
+    // processes all received commands even if it can't write the replies.
+    FlushFileBuffers(h);
+    return true;
+}
+
+struct mp_ipc_ctx *mp_init_instance(struct mp_client_api *client_api,
+                                    struct mpv_global *global, const char *name,
+                                    const char *msg, bool *forwarded)
+{
+    *forwarded = false;
+
+    struct mp_ipc_ctx *arg = ipc_ctx_new(client_api, global);
+    arg->instance = true;
+
+    // Pipe names are global, so make them unique per user and session.
+    char *sid = get_user_sid(GetCurrentProcess());
+    DWORD session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    if (sid) {
+        char *path = talloc_asprintf(NULL, "mpv-instance-%s-%s-%lu", name,
+                                     sid, (unsigned long)session);
+        arg->path = get_pipe_path(arg, path);
+        talloc_free(path);
+        LocalFree(sid);
+    }
+
+    // Creating the first pipe instance is atomic, so of multiple instances
+    // started at the same time only one listens, and the others send their
+    // files to it.
+    if (!arg->path || ipc_create_server(arg))
+        return ipc_start_server(arg);
+
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 10; i++) {
+        // Don't let the server impersonate this process.
+        h = CreateFileW(arg->path, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                        OPEN_EXISTING,
+                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        // All pipe instances are busy if the server is just accepting another
+        // client.
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY ||
+            !WaitNamedPipeW(arg->path, 1000))
+            break;
+    }
+
+    if (h != INVALID_HANDLE_VALUE) {
+        if (!pipe_server_is_same_user(h)) {
+            MP_WARN(arg, "The instance pipe belongs to another user.\n");
+        } else {
+            MP_VERBOSE(arg, "Another instance is listening.\n");
+            if (msg)
+                *forwarded = send_data(h, msg);
+        }
+        CloseHandle(h);
+    }
+
+    ipc_ctx_free(arg);
+    return NULL;
 }
