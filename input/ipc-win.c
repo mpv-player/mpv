@@ -62,13 +62,14 @@ struct client_arg {
     OVERLAPPED write_ol;
 };
 
-// Get a string SID representing the current user. Must be freed by LocalFree.
-static char *get_user_sid(void)
+// Get a string SID representing the user of the process. Must be freed by
+// LocalFree.
+static char *get_user_sid(HANDLE process)
 {
     char *ssid = NULL;
     TOKEN_USER *info = NULL;
     HANDLE t = INVALID_HANDLE_VALUE;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t))
+    if (!OpenProcessToken(process, TOKEN_QUERY, &t))
         goto done;
 
     DWORD info_len;
@@ -122,7 +123,7 @@ done:
 // under the current user at the current integrity level or higher
 static PSECURITY_DESCRIPTOR create_restricted_sd(void)
 {
-    char *user_sid = get_user_sid();
+    char *user_sid = get_user_sid(GetCurrentProcess());
     char *integrity_sid = get_integrity_sid();
     if (!user_sid || !integrity_sid)
         return NULL;
