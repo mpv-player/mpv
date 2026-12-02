@@ -19,3 +19,8 @@
 #include "player/client.h"
 
 void mp_dnd_init(mpv_handle *mpv);
+
+// Load the files in the array of strings files, or add them as subtitles if
+// they all have subtitle extensions. action is "replace", "append" or
+// "insert-next".
+void mp_load_files(mpv_handle *mpv, mpv_node *files, const char *action);
