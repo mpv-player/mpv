@@ -45,8 +45,8 @@
 struct mp_ipc_ctx {
     struct mp_log *log;
     struct mp_client_api *client_api;
-    const char *path;
 
+    int listen_fd;
     mp_thread thread;
     int death_pipe[2];
 };
@@ -298,85 +298,98 @@ bool mp_ipc_start_anon_client(struct mp_ipc_ctx *ctx, struct mpv_handle *h,
     return true;
 }
 
+// Fill in the socket address for path. Returns the address length, or 0 if
+// the path is too long.
+static socklen_t get_socket_addr(const char *path, struct sockaddr_un *addr)
+{
+    size_t path_len = strlen(path);
+    if (path_len >= sizeof(addr->sun_path) - 1)
+        return 0;
+
+    *addr = (struct sockaddr_un){ .sun_family = AF_UNIX };
+    memcpy(addr->sun_path, path, path_len);
+
+    if (addr->sun_path[0] == '@') {
+        addr->sun_path[0] = '\0';
+        path_len--;
+    }
+
+    return offsetof(struct sockaddr_un, sun_path) + 1 + path_len;
+}
+
+static int create_socket(void)
+{
+#ifdef SOCK_CLOEXEC
+    return socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0)
+        mp_set_cloexec(fd);
+    return fd;
+#endif
+}
+
+static int listen_socket(struct mp_log *log, const char *path)
+{
+    struct sockaddr_un addr;
+    socklen_t addr_len = get_socket_addr(path, &addr);
+    int fd = addr_len ? create_socket() : -1;
+    if (fd < 0) {
+        mp_err(log, "Could not create IPC socket\n");
+        return -1;
+    }
+
+    fchmod(fd, 0600);
+
+    if (addr.sun_path[0])
+        unlink(addr.sun_path);
+
+    if (bind(fd, (struct sockaddr *) &addr, addr_len) < 0) {
+        mp_err(log, "Could not bind IPC socket\n");
+        goto error;
+    }
+
+    if (listen(fd, 10) < 0) {
+        mp_err(log, "Could not listen on IPC socket\n");
+        goto error;
+    }
+
+    mp_verbose(log, "Listening to IPC socket.\n");
+    return fd;
+
+error:
+    close(fd);
+    return -1;
+}
+
 static MP_THREAD_VOID ipc_thread(void *p)
 {
-    int rc;
-
-    int ipc_fd;
-    struct sockaddr_un ipc_un = {0};
-
     struct mp_ipc_ctx *arg = p;
 
     mp_thread_set_name("ipc/socket");
-
-    MP_VERBOSE(arg, "Starting IPC master\n");
-
-#ifdef SOCK_CLOEXEC
-    ipc_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-#else
-    ipc_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    mp_set_cloexec(ipc_fd);
-#endif
-    if (ipc_fd < 0) {
-        MP_ERR(arg, "Could not create IPC socket\n");
-        goto done;
-    }
-
-    fchmod(ipc_fd, 0600);
-
-    size_t path_len = strlen(arg->path);
-    if (path_len >= sizeof(ipc_un.sun_path) - 1) {
-        MP_ERR(arg, "Could not create IPC socket\n");
-        goto done;
-    }
-
-    ipc_un.sun_family = AF_UNIX;
-    strncpy(ipc_un.sun_path, arg->path, sizeof(ipc_un.sun_path) - 1);
-
-    if (ipc_un.sun_path[0] == '@') {
-        ipc_un.sun_path[0] = '\0';
-        path_len--;
-    } else {
-        unlink(ipc_un.sun_path);
-    }
-
-    size_t addr_len = offsetof(struct sockaddr_un, sun_path) + 1 + path_len;
-    rc = bind(ipc_fd, (struct sockaddr *) &ipc_un, addr_len);
-    if (rc < 0) {
-        MP_ERR(arg, "Could not bind IPC socket\n");
-        goto done;
-    }
-
-    rc = listen(ipc_fd, 10);
-    if (rc < 0) {
-        MP_ERR(arg, "Could not listen on IPC socket\n");
-        goto done;
-    }
-
-    MP_VERBOSE(arg, "Listening to IPC socket.\n");
 
     int client_num = 0;
 
     struct pollfd fds[2] = {
         {.events = POLLIN, .fd = arg->death_pipe[0]},
-        {.events = POLLIN, .fd = ipc_fd},
+        {.events = POLLIN, .fd = arg->listen_fd},
     };
 
     while (1) {
-        rc = poll(fds, 2, -1);
+        int rc = poll(fds, 2, -1);
         if (rc < 0) {
             MP_ERR(arg, "Poll error\n");
             continue;
         }
 
         if (fds[0].revents & POLLIN)
-            goto done;
+            break;
 
         if (fds[1].revents & POLLIN) {
 #ifdef SOCK_CLOEXEC
-            int client_fd = accept4(ipc_fd, NULL, NULL, SOCK_CLOEXEC);
+            int client_fd = accept4(arg->listen_fd, NULL, NULL, SOCK_CLOEXEC);
 #else
-            int client_fd = accept(ipc_fd, NULL, NULL);
+            int client_fd = accept(arg->listen_fd, NULL, NULL);
             mp_set_cloexec(client_fd);
 #endif
             if (client_fd < 0) {
@@ -385,7 +398,7 @@ static MP_THREAD_VOID ipc_thread(void *p)
                     continue;
                 MP_ERR(arg, "Could not accept IPC client: %s\n", mp_strerror(err));
                 if (err != EMFILE && err != ENFILE && err != ENOBUFS && err != ENOMEM)
-                    goto done;
+                    break;
                 // The client stays queued and keeps the socket readable, so
                 // wait before trying again.
                 poll(fds, 1, 100);
@@ -396,11 +409,47 @@ static MP_THREAD_VOID ipc_thread(void *p)
         }
     }
 
-done:
-    if (ipc_fd >= 0)
-        close(ipc_fd);
-
     MP_THREAD_RETURN();
+}
+
+static struct mp_ipc_ctx *ipc_ctx_new(struct mp_client_api *client_api,
+                                      struct mpv_global *global)
+{
+    struct mp_ipc_ctx *arg = talloc_ptrtype(NULL, arg);
+    *arg = (struct mp_ipc_ctx){
+        .log        = mp_log_new(arg, global->log, "ipc"),
+        .client_api = client_api,
+        .listen_fd  = -1,
+        .death_pipe = {-1, -1},
+    };
+    return arg;
+}
+
+// Start accepting clients on arg->listen_fd. Frees arg on failure.
+static struct mp_ipc_ctx *ipc_start_server(struct mp_ipc_ctx *arg)
+{
+    if (arg->listen_fd < 0)
+        goto err;
+
+    if (mp_make_wakeup_pipe(arg->death_pipe) < 0) {
+        arg->death_pipe[0] = arg->death_pipe[1] = -1;
+        goto err;
+    }
+
+    if (mp_thread_create(&arg->thread, ipc_thread, arg))
+        goto err;
+
+    return arg;
+
+err:
+    if (arg->death_pipe[0] >= 0) {
+        close(arg->death_pipe[0]);
+        close(arg->death_pipe[1]);
+    }
+    if (arg->listen_fd >= 0)
+        close(arg->listen_fd);
+    talloc_free(arg);
+    return NULL;
 }
 
 struct mp_ipc_ctx *mp_init_ipc(struct mp_client_api *client_api,
@@ -408,13 +457,7 @@ struct mp_ipc_ctx *mp_init_ipc(struct mp_client_api *client_api,
 {
     struct MPOpts *opts = mp_get_config_group(NULL, global, &mp_opt_root);
 
-    struct mp_ipc_ctx *arg = talloc_ptrtype(NULL, arg);
-    *arg = (struct mp_ipc_ctx){
-        .log        = mp_log_new(arg, global->log, "ipc"),
-        .client_api = client_api,
-        .path       = mp_get_user_path(arg, global, opts->ipc_path),
-        .death_pipe = {-1, -1},
-    };
+    struct mp_ipc_ctx *arg = ipc_ctx_new(client_api, global);
 
     if (opts->ipc_client && opts->ipc_client[0]) {
         int fd = -1;
@@ -432,26 +475,13 @@ struct mp_ipc_ctx *mp_init_ipc(struct mp_client_api *client_api,
         }
     }
 
+    char *path = mp_get_user_path(NULL, global, opts->ipc_path);
+    if (path && path[0])
+        arg->listen_fd = listen_socket(arg->log, path);
+    talloc_free(path);
     talloc_free(opts);
 
-    if (!arg->path || !arg->path[0])
-        goto out;
-
-    if (mp_make_wakeup_pipe(arg->death_pipe) < 0)
-        goto out;
-
-    if (mp_thread_create(&arg->thread, ipc_thread, arg))
-        goto out;
-
-    return arg;
-
-out:
-    if (arg->death_pipe[0] >= 0) {
-        close(arg->death_pipe[0]);
-        close(arg->death_pipe[1]);
-    }
-    talloc_free(arg);
-    return NULL;
+    return ipc_start_server(arg);
 }
 
 void mp_uninit_ipc(struct mp_ipc_ctx *arg)
@@ -464,5 +494,6 @@ void mp_uninit_ipc(struct mp_ipc_ctx *arg)
 
     close(arg->death_pipe[0]);
     close(arg->death_pipe[1]);
+    close(arg->listen_fd);
     talloc_free(arg);
 }
