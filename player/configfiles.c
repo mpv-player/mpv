@@ -23,6 +23,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <math.h>
 
 #ifdef _WIN32
 #include <sys/utime.h>
@@ -111,6 +112,23 @@ void mp_save_volume_state(struct MPContext *mpctx)
     talloc_free(file);
 }
 
+bool mp_parse_volume_state_line(const char *line, double *out_volume)
+{
+    if (!line)
+        return false;
+
+    errno = 0;
+    char *end = NULL;
+    double volume = strtod(line, &end);
+
+    if (end == line || *end != '\0' || errno == ERANGE ||
+        !isfinite(volume) || volume < 0 || volume > 1000)
+        return false;
+
+    *out_volume = volume;
+    return true;
+}
+
 void mp_restore_volume_state(struct MPContext *mpctx)
 {
     if (!mpctx->opts->volume_save_on_quit)
@@ -138,9 +156,12 @@ void mp_restore_volume_state(struct MPContext *mpctx)
     bool ok = false;
     char buf[64] = {0};
     if (fgets(buf, sizeof(buf), fp)) {
-        char *end = NULL;
-        double vol = strtod(buf, &end);
-        if (end != buf && vol >= 0 && vol <= 1000) {
+        size_t len = strcspn(buf, "\r\n");
+        if (len < sizeof(buf))
+            buf[len] = '\0';
+
+        double vol;
+        if (mp_parse_volume_state_line(buf, &vol)) {
             mpctx->opts->softvol_volume = vol;
             ok = true;
         }
