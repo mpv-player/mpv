@@ -2247,12 +2247,9 @@ Audio
     and is stored in a file named ``volume`` underneath the local state
     directory (usually ``~/.local/state/mpv/``).
 
-    When enabled, the saved volume takes precedence over the ``--volume``
-    option set in the config file, but a ``--volume`` given on the command
-    line still wins. Restoring also happens after exits not triggered by the
-    user, e.g. when the playlist finishes. Note that restoring happens before
-    command line options are parsed, so enabling this option on the command
-    line only enables saving.
+    When enabled, a ``--volume`` set in the config file or on the command
+    line takes precedence over the saved volume. Restoring also happens after
+    exits not triggered by the user, e.g. when the playlist finishes.
 
     A volume stored in a file's watch-later configuration (see
     ``--save-position-on-quit``) takes precedence over the globally saved one.

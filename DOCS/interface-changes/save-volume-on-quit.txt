@@ -1,0 +1,1 @@
+add `--save-volume-on-quit` to persist and restore the volume across player invocations

@@ -111,9 +111,18 @@ void mp_save_volume_state(struct MPContext *mpctx)
     talloc_free(file);
 }
 
-static void restore_volume_state(struct MPContext *mpctx)
+void mp_restore_volume_state(struct MPContext *mpctx)
 {
     if (!mpctx->opts->volume_save_on_quit)
+        return;
+
+    struct m_config_option *volume =
+        m_config_get_co(mpctx->mconfig, bstr0("volume"));
+    if (volume && (volume->is_set_from_cmdline || volume->is_set_from_config))
+        return;
+
+    char *encoding = mpctx->opts->encode_opts->file;
+    if (encoding && encoding[0])
         return;
 
     char *file = mp_get_volume_state_file(mpctx);
@@ -176,11 +185,6 @@ void mp_parse_cfgfiles(struct MPContext *mpctx)
     load_all_cfgfiles(mpctx, NULL, "encoding-profiles.conf");
 
     load_all_cfgfiles(mpctx, section, "mpv.conf|config");
-
-    if (!encoding)
-        restore_volume_state(mpctx);
-
-    mpctx->volume_at_startup = opts->softvol_volume;
 
     if (encoding) {
         m_config_set_profile(mpctx->mconfig, SECT_ENCODE, 0);

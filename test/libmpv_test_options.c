@@ -103,6 +103,15 @@ static void test_options_and_properties(void)
     check_results(options, formats);
     check_results(properties, formats);
 
+    int save_volume = 1;
+    set_option_or_property("save-volume-on-quit", MPV_FORMAT_FLAG,
+                           &save_volume, true);
+    mpv_node save_volume_node;
+    get_property("save-volume-on-quit", MPV_FORMAT_NODE, &save_volume_node);
+    if (save_volume_node.format != MPV_FORMAT_FLAG ||
+        !save_volume_node.u.flag)
+        fail("Node: save-volume-on-quit should be enabled!\n");
+
     // Ensure the format is still MPV_FORMAT_FLAG for these property types.
     mpv_node result_node;
     get_property("idle-active", MPV_FORMAT_NODE, &result_node);
