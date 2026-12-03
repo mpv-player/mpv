@@ -1,5 +1,5 @@
 #include "test/test_utils.h"
-#include "player/core.h"
+#include "misc/volume_state.h"
 
 static void test_volume_state_line(const char *line, bool valid, double expected)
 {

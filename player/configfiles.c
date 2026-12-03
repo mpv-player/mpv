@@ -47,6 +47,7 @@
 #include "options/m_config_frontend.h"
 #include "options/parse_configfile.h"
 #include "common/playlist.h"
+#include "misc/volume_state.h"
 #include "options/options.h"
 #include "options/m_property.h"
 #include "input/input.h"
@@ -110,23 +111,6 @@ void mp_save_volume_state(struct MPContext *mpctx)
         MP_WARN(mpctx, "Can't save volume to %s\n", file);
 
     talloc_free(file);
-}
-
-bool mp_parse_volume_state_line(const char *line, double *out_volume)
-{
-    if (!line)
-        return false;
-
-    errno = 0;
-    char *end = NULL;
-    double volume = strtod(line, &end);
-
-    if (end == line || *end != '\0' || errno == ERANGE ||
-        !isfinite(volume) || volume < 0 || volume > 1000)
-        return false;
-
-    *out_volume = volume;
-    return true;
 }
 
 void mp_restore_volume_state(struct MPContext *mpctx)

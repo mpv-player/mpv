@@ -126,7 +126,7 @@ codepoint_width = executable('codepoint-width', files('codepoint_width.c'),
                              include_directories: incdir, link_with: test_utils)
 test('codepoint-width', codepoint_width)
 
-volume_state_objects = libmpv.extract_objects('player/configfiles.c')
+volume_state_objects = libmpv.extract_objects('misc/volume_state.c')
 volume_state = executable('volume-state', 'volume_state.c',
                           objects: volume_state_objects,
                           include_directories: incdir, link_with: test_utils)
