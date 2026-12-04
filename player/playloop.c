@@ -1131,7 +1131,7 @@ static void handle_dummy_ticks(struct MPContext *mpctx)
 }
 
 // Update current playback time.
-static void handle_playback_time(struct MPContext *mpctx)
+void handle_playback_time(struct MPContext *mpctx)
 {
     if (mpctx->vo_chain &&
         !mpctx->vo_chain->is_sparse &&

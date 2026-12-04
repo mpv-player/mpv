@@ -5094,6 +5094,10 @@ OSD
     Set the text layout engine used by libass for the OSD. Default: complex.
     See also ``--sub-shaper``
 
+``--osd-thread=<yes|no>``
+    Render the subtitles, the OSD and the overlays of scripts on separate
+    threads instead of the thread that draws the video (default: yes).
+
 Screenshot
 ----------
 
