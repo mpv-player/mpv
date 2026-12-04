@@ -1099,6 +1099,15 @@ Program Behavior
     memory usage. This option will only work if it is enabled before mpv is
     started.
 
+``--load-vid1-hook=<yes|no>``
+    Enable automatic playback support for VID1 EOF image-backed HLS playlists
+    (default: yes). The hook downloads and validates the image chunks, rebuilds
+    the MPEG-TS segments in temporary files, and passes a standard HLS playlist
+    to the normal demuxer. The complete VID1 playlist is reconstructed before
+    playback begins, using temporary disk space proportional to the video size.
+    ``curl`` must be available for remote playlists and image URLs. Standard
+    HLS playlists are left to the normal demuxer.
+
 ``--load-stats-overlay=<yes|no>``
     Enable the builtin script that shows useful playback information on a key
     binding (default: yes). By default, the ``i`` key is used (``I`` to make

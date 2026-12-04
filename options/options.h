@@ -193,6 +193,7 @@ typedef struct MPOpts {
     bool js_memory_report;
     bool lua_load_osc;
     bool lua_load_ytdl;
+    bool lua_load_vid1_hook;
     char *lua_ytdl_format;
     char **lua_ytdl_raw_options;
     bool lua_load_stats;

@@ -262,6 +262,8 @@ void mp_load_builtin_scripts(struct MPContext *mpctx)
 {
     load_builtin_script(mpctx, 0, mpctx->opts->lua_load_osc, "@osc.lua");
     load_builtin_script(mpctx, 1, mpctx->opts->lua_load_ytdl, "@ytdl_hook.lua");
+    load_builtin_script(mpctx, 9, mpctx->opts->lua_load_vid1_hook,
+                        "@vid1_hook.lua");
     load_builtin_script(mpctx, 2, mpctx->opts->lua_load_stats, "@stats.lua");
     load_builtin_script(mpctx, 3, mpctx->opts->lua_load_console, "@console.lua");
     load_builtin_script(mpctx, 4, mpctx->opts->lua_load_auto_profiles,

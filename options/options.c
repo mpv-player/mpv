@@ -569,6 +569,8 @@ static const m_option_t mp_opts[] = {
 #if HAVE_LUA
     {"osc", OPT_BOOL(lua_load_osc), .flags = UPDATE_BUILTIN_SCRIPTS},
     {"ytdl", OPT_BOOL(lua_load_ytdl), .flags = UPDATE_BUILTIN_SCRIPTS},
+    {"load-vid1-hook", OPT_BOOL(lua_load_vid1_hook),
+        .flags = UPDATE_BUILTIN_SCRIPTS},
     {"ytdl-format", OPT_STRING(lua_ytdl_format)},
     {"ytdl-raw-options", OPT_KEYVALUELIST(lua_ytdl_raw_options)},
     {"load-stats-overlay", OPT_BOOL(lua_load_stats),
@@ -1033,6 +1035,7 @@ static const struct MPOpts mp_default_opts = {
 #if HAVE_LUA
     .lua_load_osc = true,
     .lua_load_ytdl = true,
+    .lua_load_vid1_hook = true,
     .lua_ytdl_format = NULL,
     .lua_ytdl_raw_options = NULL,
     .lua_load_stats = true,

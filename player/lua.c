@@ -74,6 +74,9 @@ static const char * const builtin_lua_scripts[][2] = {
     {"@ytdl_hook.lua",
 #   include "player/lua/ytdl_hook.lua.inc"
     },
+    {"@vid1_hook.lua",
+#   include "player/lua/vid1_hook.lua.inc"
+    },
     {"@stats.lua",
 #   include "player/lua/stats.lua.inc"
     },
