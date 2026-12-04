@@ -2300,6 +2300,31 @@ static void load_user_shaders(struct gl_video *p, char **shaders)
     }
 }
 
+// Drop cached shader files that are no longer in the list, so that removing a
+// shader and adding it again reads the file again, and so that the cache does
+// not grow without bound. Must run after the hooks were rebuilt from the list,
+// because the hooks point into the cached file contents.
+static void evict_unused_files(struct gl_video *p, char **shaders)
+{
+    int kept = 0;
+    for (int n = 0; n < p->num_files; n++) {
+        bool used = false;
+        for (int i = 0; shaders && shaders[i]; i++) {
+            if (strcmp(p->files[n].path, shaders[i]) == 0) {
+                used = true;
+                break;
+            }
+        }
+        if (used) {
+            p->files[kept++] = p->files[n];
+        } else {
+            talloc_free(p->files[n].path);
+            talloc_free(p->files[n].body.start);
+        }
+    }
+    p->num_files = kept;
+}
+
 static void gl_video_setup_hooks(struct gl_video *p)
 {
     gl_video_reset_hooks(p);
@@ -2321,6 +2346,7 @@ static void gl_video_setup_hooks(struct gl_video *p)
     }
 
     load_user_shaders(p, p->opts.user_shaders);
+    evict_unused_files(p, p->opts.user_shaders);
 }
 
 // sample from video textures, set "color" variable to yuv value
