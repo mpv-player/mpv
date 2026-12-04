@@ -25,6 +25,8 @@ class MacCommon: Common {
     var swapTime: UInt64 = 0
     let swapLock: NSCondition = NSCondition()
 
+    var displayInfo: DisplayInfo?
+
     @objc init(_ vo: UnsafeMutablePointer<vo>) {
         let log = LogHelper(mp_log_new(vo, vo.pointee.log, "mac"))
         let option = OptionHelper(vo, vo.pointee.global)
@@ -71,6 +73,7 @@ class MacCommon: Common {
 
             windowDidResize()
             updateICCProfile()
+            displayInfo = DisplayInfo(screen: screen, log: log)
         }
 
         return true
@@ -108,6 +111,16 @@ class MacCommon: Common {
         info.pointee.skipped_vsyncs = next?.skipped ?? -1
         info.pointee.displayed_time = next?.time ?? 0
         info.pointee.displayed_estimated = true
+    }
+
+    @objc func preferredCsp() -> pl_color_space {
+        guard let info = displayInfo else { return pl_color_space() }
+        return info.preferredCsp()
+    }
+
+    @objc func preferredRefLuma() -> Float {
+        guard let info = displayInfo else { return 0 }
+        return info.preferredRefLuma()
     }
 
     @objc func isVisible() -> Bool {
@@ -165,6 +178,21 @@ class MacCommon: Common {
 
     override func updateICCProfile() {
         flagEvents(VO_EVENT_ICC_PROFILE_CHANGED)
+    }
+
+    func updateDisplayInfo() {
+        guard let screen = getCurrentScreen(), let info = displayInfo else { return }
+
+        info.update(screen: screen)
+        flagEvents(VO_EVENT_EXPOSE)
+    }
+
+    override func displayDidChangeScreenParameters() {
+        updateDisplayInfo()
+    }
+
+    override func windowDidChangeScreen() {
+        updateDisplayInfo()
     }
 
     override func windowDidResize() {
