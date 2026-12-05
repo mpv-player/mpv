@@ -23,6 +23,8 @@ bool mpvk_init(struct mpvk_ctx *vk, struct ra_ctx *ctx, const char *surface_ext)
     if (!vk->vkinst)
         goto error;
 
+    vk->inst_extensions = vk->vkinst->extensions;
+    vk->num_inst_extensions = vk->vkinst->num_extensions;
     return true;
 
 error:

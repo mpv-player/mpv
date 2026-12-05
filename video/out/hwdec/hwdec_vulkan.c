@@ -117,13 +117,13 @@ static int vulkan_init(struct ra_hwdec *hw)
     AV_NOWARN_DEPRECATED(device_hwctx->lock_queue = lock_queue;)
     AV_NOWARN_DEPRECATED(device_hwctx->unlock_queue = unlock_queue;)
 #endif
-    device_hwctx->get_proc_addr = vk->vkinst->get_proc_addr;
-    device_hwctx->inst = vk->vkinst->instance;
+    device_hwctx->get_proc_addr = vk->vulkan->get_proc_addr;
+    device_hwctx->inst = vk->vulkan->instance;
     device_hwctx->phys_dev = vk->vulkan->phys_device;
     device_hwctx->act_dev = vk->vulkan->device;
     device_hwctx->device_features = *vk->vulkan->features;
-    device_hwctx->enabled_inst_extensions = vk->vkinst->extensions;
-    device_hwctx->nb_enabled_inst_extensions = vk->vkinst->num_extensions;
+    device_hwctx->enabled_inst_extensions = vk->inst_extensions;
+    device_hwctx->nb_enabled_inst_extensions = vk->num_inst_extensions;
     device_hwctx->enabled_dev_extensions = vk->vulkan->extensions;
     device_hwctx->nb_enabled_dev_extensions = vk->vulkan->num_extensions;
 
