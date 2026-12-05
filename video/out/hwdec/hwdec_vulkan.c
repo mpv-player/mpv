@@ -154,32 +154,37 @@ static int vulkan_init(struct ra_hwdec *hw)
         .num = vk->vulkan->queue_compute.count,
         .flags = VK_QUEUE_COMPUTE_BIT,
     };
-    for (int i = 0; i < num_qf; i++) {
-        if ((qf[i].queueFamilyProperties.queueFlags) & VK_QUEUE_VIDEO_DECODE_BIT_KHR) {
+    for (int i = 0; i < vk->num_extra_queues; i++) {
+        uint32_t idx = vk->extra_queues[i].index;
+        if ((qf[idx].queueFamilyProperties.queueFlags) & VK_QUEUE_VIDEO_DECODE_BIT_KHR) {
             device_hwctx->qf[device_hwctx->nb_qf++] = (AVVulkanDeviceQueueFamily) {
-                .idx = i,
-                .num = qf[i].queueFamilyProperties.queueCount,
+                .idx = idx,
+                .num = vk->extra_queues[i].count,
                 .flags = VK_QUEUE_VIDEO_DECODE_BIT_KHR,
-                .video_caps = qf_vid[i].videoCodecOperations,
+                .video_caps = qf_vid[idx].videoCodecOperations,
             };
         }
     }
 #ifdef VK_NV_optical_flow
-    for (int i = 0; i < num_qf; i++) {
-        if ((qf[i].queueFamilyProperties.queueFlags) & VK_QUEUE_OPTICAL_FLOW_BIT_NV) {
+    for (int i = 0; i < vk->num_extra_queues; i++) {
+        uint32_t idx = vk->extra_queues[i].index;
+        if ((qf[idx].queueFamilyProperties.queueFlags) & VK_QUEUE_OPTICAL_FLOW_BIT_NV) {
             device_hwctx->qf[device_hwctx->nb_qf++] = (AVVulkanDeviceQueueFamily) {
-                .idx = i,
-                .num = qf[i].queueFamilyProperties.queueCount,
+                .idx = idx,
+                .num = vk->extra_queues[i].count,
                 .flags = VK_QUEUE_OPTICAL_FLOW_BIT_NV,
             };
         }
     }
 #endif
 #else
-    int decode_index = -1;
-    for (int i = 0; i < num_qf; i++) {
-        if ((qf[i].queueFamilyProperties.queueFlags) & VK_QUEUE_VIDEO_DECODE_BIT_KHR)
-            decode_index = i;
+    device_hwctx->queue_family_decode_index = -1;
+    for (int i = 0; i < vk->num_extra_queues; i++) {
+        uint32_t idx = vk->extra_queues[i].index;
+        if ((qf[idx].queueFamilyProperties.queueFlags) & VK_QUEUE_VIDEO_DECODE_BIT_KHR) {
+            device_hwctx->queue_family_decode_index = idx;
+            device_hwctx->nb_decode_queues = vk->extra_queues[i].count;
+        }
     }
     device_hwctx->queue_family_index = vk->vulkan->queue_graphics.index;
     device_hwctx->nb_graphics_queues = vk->vulkan->queue_graphics.count;
@@ -187,8 +192,6 @@ static int vulkan_init(struct ra_hwdec *hw)
     device_hwctx->nb_tx_queues = vk->vulkan->queue_transfer.count;
     device_hwctx->queue_family_comp_index = vk->vulkan->queue_compute.index;
     device_hwctx->nb_comp_queues = vk->vulkan->queue_compute.count;
-    device_hwctx->queue_family_decode_index = decode_index;
-    device_hwctx->nb_decode_queues = qf[decode_index].queueFamilyProperties.queueCount;
 #endif
 
     ret = av_hwdevice_ctx_init(hw_device_ctx);

@@ -44,6 +44,7 @@ void mpvk_uninit(struct mpvk_ctx *vk)
         vk->surface = VK_NULL_HANDLE;
     }
 
+    TA_FREEP(&vk->extra_queues);
     pl_vk_inst_destroy(&vk->vkinst);
     pl_log_destroy(&vk->pllog);
 }

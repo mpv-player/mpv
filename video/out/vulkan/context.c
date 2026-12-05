@@ -501,6 +501,24 @@ bool mppl_create_vulkan(struct mpvk_ctx *vk, struct vulkan_opts *opts,
         return false;
 
     vk->gpu = vk->vulkan->gpu;
+
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties get_qf_props =
+        (PFN_vkGetPhysicalDeviceQueueFamilyProperties)
+        vk->vulkan->get_proc_addr(vk->vulkan->instance, "vkGetPhysicalDeviceQueueFamilyProperties");
+
+    uint32_t num_qf = 0;
+    get_qf_props(vk->vulkan->phys_device, &num_qf, NULL);
+    VkQueueFamilyProperties *qf = talloc_array(NULL, VkQueueFamilyProperties, num_qf);
+    get_qf_props(vk->vulkan->phys_device, &num_qf, qf);
+
+    // libplacebo enables all queues of every family that has one of the flags.
+    for (uint32_t i = 0; i < num_qf; i++) {
+        if (!(qf[i].queueFlags & extra_queues))
+            continue;
+        struct pl_vulkan_queue queue = {i, qf[i].queueCount, vk->vulkan->queue_graphics.flags};
+        MP_TARRAY_APPEND(NULL, vk->extra_queues, vk->num_extra_queues, queue);
+    }
+    talloc_free(qf);
     return true;
 }
 
