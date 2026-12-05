@@ -87,6 +87,13 @@ static int set_parameter(struct render_backend *ctx, mpv_render_param param)
     }
 }
 
+static int get_info(struct render_backend *ctx, mpv_render_param param)
+{
+    struct priv *p = ctx->priv;
+
+    return libmpv_gpu_context_get_info(p->context, param);
+}
+
 static void reconfig(struct render_backend *ctx, struct mp_image_params *params)
 {
     struct priv *p = ctx->priv;
@@ -225,6 +232,7 @@ const struct render_backend_fns render_backend_gpu_next = {
     .init = init,
     .check_format = check_format,
     .set_parameter = set_parameter,
+    .get_info = get_info,
     .reconfig = reconfig,
     .reset = reset,
     .set_paused = set_paused,

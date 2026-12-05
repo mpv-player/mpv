@@ -106,6 +106,14 @@ int libmpv_gpu_context_create(struct mpv_global *global, struct mp_log *log,
     return 0;
 }
 
+int libmpv_gpu_context_get_info(struct libmpv_gpu_context *ctx, mpv_render_param param)
+{
+    if (!ctx->fns->get_info)
+        return MPV_ERROR_NOT_IMPLEMENTED;
+
+    return ctx->fns->get_info(ctx, param);
+}
+
 static int init(struct render_backend *ctx, mpv_render_param *params)
 {
     ctx->priv = talloc_zero(NULL, struct priv);
@@ -150,6 +158,13 @@ static int set_parameter(struct render_backend *ctx, mpv_render_param param)
     default:
         return MPV_ERROR_NOT_IMPLEMENTED;
     }
+}
+
+static int get_info(struct render_backend *ctx, mpv_render_param param)
+{
+    struct priv *p = ctx->priv;
+
+    return libmpv_gpu_context_get_info(p->context, param);
 }
 
 static void reconfig(struct render_backend *ctx, struct mp_image_params *params)
@@ -258,6 +273,7 @@ const struct render_backend_fns render_backend_gpu = {
     .init = init,
     .check_format = check_format,
     .set_parameter = set_parameter,
+    .get_info = get_info,
     .reconfig = reconfig,
     .reset = reset,
     .update_external = update_external,

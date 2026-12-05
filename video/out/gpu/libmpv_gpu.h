@@ -37,6 +37,8 @@ struct libmpv_gpu_context_fns {
     // For certain backends, this might also be used to signal the end of
     // rendering (like OpenGL doing weird crap).
     void (*done_frame)(struct libmpv_gpu_context *ctx, bool ds);
+    // Like render_backend_fns.get_info. Optional.
+    int (*get_info)(struct libmpv_gpu_context *ctx, mpv_render_param param);
     // Free all data in ctx->priv.
     void (*destroy)(struct libmpv_gpu_context *ctx);
 };
@@ -47,6 +49,7 @@ int libmpv_gpu_context_create(struct mpv_global *global, struct mp_log *log,
                               mpv_render_param *params,
                               struct libmpv_gpu_context **out);
 void libmpv_gpu_context_destroy(struct libmpv_gpu_context **pctx);
+int libmpv_gpu_context_get_info(struct libmpv_gpu_context *ctx, mpv_render_param param);
 
 extern const struct libmpv_gpu_context_fns libmpv_gpu_context_gl;
 extern const struct libmpv_gpu_context_fns libmpv_gpu_context_d3d11;
