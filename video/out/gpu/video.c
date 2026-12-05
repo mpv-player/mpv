@@ -3599,7 +3599,14 @@ void gl_video_render_frame(struct gl_video *p, struct vo_frame *frame,
             if (frame->still && p->opts.blend_subs)
                 is_new = true;
 
-            if (is_new || !p->output_tex_valid) {
+            // Attempt to use the same format as the destination FBO
+            // if possible. Some RAs use a wrapped dummy format here,
+            // so fall back to the fbo_format in that case.
+            const struct ra_format *fmt = fbo->tex->params.format;
+            if (fmt->dummy_format)
+                fmt = p->fbo_format;
+
+            if (is_new || !p->output_tex_valid || p->output_tex->params.format != fmt) {
                 p->output_tex_valid = false;
 
                 pass_info_reset(p, !is_new);
@@ -3613,12 +3620,6 @@ void gl_video_render_frame(struct gl_video *p, struct vo_frame *frame,
                 if ((repeats || frame->still) && !p->dumb_mode &&
                     (p->ra->caps & RA_CAP_BLIT) && fbo->tex->params.blit_dst)
                 {
-                    // Attempt to use the same format as the destination FBO
-                    // if possible. Some RAs use a wrapped dummy format here,
-                    // so fall back to the fbo_format in that case.
-                    const struct ra_format *fmt = fbo->tex->params.format;
-                    if (fmt->dummy_format)
-                        fmt = p->fbo_format;
                     r = ra_tex_resize(p->ra, p->log, &p->output_tex,
                                       fbo->tex->params.w, fbo->tex->params.h,
                                       fmt);
