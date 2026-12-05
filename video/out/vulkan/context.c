@@ -154,11 +154,7 @@ static const struct ra_swapchain_fns vulkan_swapchain;
 
 struct mpvk_ctx *ra_vk_ctx_get(struct ra_ctx *ctx)
 {
-    if (!ctx->swapchain || ctx->swapchain->fns != &vulkan_swapchain)
-        return NULL;
-
-    struct priv *p = ctx->swapchain->priv;
-    return p->vk;
+    return ra_get_native_resource(ctx->ra, "mpvk_ctx");
 }
 
 void ra_vk_ctx_uninit(struct ra_ctx *ctx)
@@ -522,6 +518,7 @@ bool ra_vk_ctx_init(struct ra_ctx *ctx, struct mpvk_ctx *vk,
     ctx->ra = ra_create_pl(vk->gpu, ctx->log);
     if (!ctx->ra)
         goto error;
+    ra_add_native_resource(ctx->ra, "mpvk_ctx", vk);
 
     // Create the swapchain
     struct pl_vulkan_swapchain_params pl_params = {
