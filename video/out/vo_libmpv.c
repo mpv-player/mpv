@@ -502,6 +502,18 @@ int mpv_render_context_get_info(mpv_render_context *ctx,
     return res;
 }
 
+#if !HAVE_VULKAN
+uint32_t mpv_vulkan_min_api_version(void)
+{
+    return 0;
+}
+
+const struct VkPhysicalDeviceFeatures2 *mpv_vulkan_required_features(void)
+{
+    return NULL;
+}
+#endif
+
 static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 {
     struct vo_priv *p = vo->priv;

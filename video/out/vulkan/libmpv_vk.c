@@ -101,6 +101,83 @@ done:
     return err;
 }
 
+static bool has_queue(const VkQueueFamilyProperties *qf, uint32_t num_qf, mpv_vulkan_queue queue,
+                      VkQueueFlags flags)
+{
+    return queue.family < num_qf && (qf[queue.family].queueFlags & flags);
+}
+
+static struct pl_vulkan_queue import_queue(mpv_vulkan_queue queue)
+{
+    return (struct pl_vulkan_queue){queue.family, queue.count, queue.flags};
+}
+
+static int import_device(struct libmpv_gpu_context *ctx, const mpv_vulkan_import_params *params)
+{
+    struct priv *p = ctx->priv;
+    struct mpvk_ctx *vk = &p->vk;
+
+    if (!params->instance || !params->physical_device || !params->device || !params->features ||
+        !params->lock_queue != !params->unlock_queue)
+        return MPV_ERROR_INVALID_PARAMETER;
+
+    PFN_vkGetInstanceProcAddr get_proc_addr = params->get_proc_addr;
+    if (!get_proc_addr)
+        get_proc_addr = vkGetInstanceProcAddr;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties get_qf_props =
+        (PFN_vkGetPhysicalDeviceQueueFamilyProperties)
+        get_proc_addr(params->instance, "vkGetPhysicalDeviceQueueFamilyProperties");
+
+    uint32_t num_qf = 0;
+    get_qf_props(params->physical_device, &num_qf, NULL);
+    VkQueueFamilyProperties *qf = talloc_array(NULL, VkQueueFamilyProperties, num_qf);
+    get_qf_props(params->physical_device, &num_qf, qf);
+
+    // libplacebo and the hardware decoders do not check the families they get.
+    VkQueueFlags any = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+    bool ok = params->queue_graphics.count &&
+              has_queue(qf, num_qf, params->queue_graphics, VK_QUEUE_GRAPHICS_BIT) &&
+              (!params->queue_compute.count ||
+               has_queue(qf, num_qf, params->queue_compute, VK_QUEUE_COMPUTE_BIT)) &&
+              (!params->queue_transfer.count || has_queue(qf, num_qf, params->queue_transfer, any));
+    for (int n = 0; n < params->num_extra_queues; n++)
+        ok &= params->extra_queues[n].family < num_qf;
+    talloc_free(qf);
+    if (!ok) {
+        MP_ERR(ctx, "A queue family does not exist or is not supported\n");
+        return MPV_ERROR_INVALID_PARAMETER;
+    }
+
+    vk->inst_extensions = dup_strings(p, params->instance_extensions,
+                                      params->num_instance_extensions);
+    vk->num_inst_extensions = params->num_instance_extensions;
+    for (int n = 0; n < params->num_extra_queues; n++) {
+        struct pl_vulkan_queue queue = import_queue(params->extra_queues[n]);
+        MP_TARRAY_APPEND(NULL, vk->extra_queues, vk->num_extra_queues, queue);
+    }
+
+    vk->vulkan = pl_vulkan_import(vk->pllog, pl_vulkan_import_params(
+        .instance = params->instance,
+        .get_proc_addr = params->get_proc_addr,
+        .phys_device = params->physical_device,
+        .device = params->device,
+        .extensions = dup_strings(p, params->extensions, params->num_extensions),
+        .num_extensions = params->num_extensions,
+        .features = params->features,
+        .queue_graphics = import_queue(params->queue_graphics),
+        .queue_compute = import_queue(params->queue_compute),
+        .queue_transfer = import_queue(params->queue_transfer),
+        .lock_queue = params->lock_queue,
+        .unlock_queue = params->unlock_queue,
+        .queue_ctx = params->queue_ctx,
+    ));
+    if (!vk->vulkan)
+        return MPV_ERROR_UNSUPPORTED;
+
+    vk->gpu = vk->vulkan->gpu;
+    return 0;
+}
+
 static int init(struct libmpv_gpu_context *ctx, mpv_render_param *params)
 {
     struct priv *p = ctx->priv = talloc_zero(NULL, struct priv);
@@ -108,14 +185,16 @@ static int init(struct libmpv_gpu_context *ctx, mpv_render_param *params)
 
     mpv_vulkan_init_params *init_params =
         get_mpv_render_param(params, MPV_RENDER_PARAM_VULKAN_INIT_PARAMS, NULL);
-    if (!init_params)
+    mpv_vulkan_import_params *import_params =
+        get_mpv_render_param(params, MPV_RENDER_PARAM_VULKAN_IMPORT_PARAMS, NULL);
+    if (!init_params == !import_params)
         return MPV_ERROR_INVALID_PARAMETER;
 
     vk->pllog = mppl_log_create(p, ctx->log);
     if (!vk->pllog)
         return MPV_ERROR_UNSUPPORTED;
 
-    int err = create_device(ctx, init_params);
+    int err = init_params ? create_device(ctx, init_params) : import_device(ctx, import_params);
     if (err < 0)
         return err;
 
@@ -283,3 +362,13 @@ const struct libmpv_gpu_context_fns libmpv_gpu_context_vk = {
     .get_info = get_info,
     .destroy = destroy,
 };
+
+uint32_t mpv_vulkan_min_api_version(void)
+{
+    return PL_VK_MIN_VERSION;
+}
+
+const VkPhysicalDeviceFeatures2 *mpv_vulkan_required_features(void)
+{
+    return &pl_vulkan_required_features;
+}
