@@ -135,13 +135,7 @@ static int get_target_size(struct render_backend *ctx, mpv_render_param *params,
 {
     struct priv *p = ctx->priv;
 
-    struct ra_tex *tex;
-    int err = p->context->fns->wrap_fbo(p->context, params, &tex);
-    if (err < 0)
-        return err;
-    *out_w = tex->params.w;
-    *out_h = tex->params.h;
-    return 0;
+    return p->context->fns->get_target_size(p->context, params, out_w, out_h);
 }
 
 static int render(struct render_backend *ctx, mpv_render_param *params,

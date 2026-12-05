@@ -61,6 +61,19 @@ static int init(struct libmpv_gpu_context *ctx, mpv_render_param *params)
     return 0;
 }
 
+static int get_target_size(struct libmpv_gpu_context *ctx, mpv_render_param *params,
+                           int *out_w, int *out_h)
+{
+    mpv_opengl_fbo *fbo =
+        get_mpv_render_param(params, MPV_RENDER_PARAM_OPENGL_FBO, NULL);
+    if (!fbo)
+        return MPV_ERROR_INVALID_PARAMETER;
+
+    *out_w = fbo->w;
+    *out_h = fbo->h;
+    return 0;
+}
+
 static int wrap_fbo(struct libmpv_gpu_context *ctx, mpv_render_param *params,
                     struct ra_tex **out)
 {
@@ -104,6 +117,7 @@ static void destroy(struct libmpv_gpu_context *ctx)
 const struct libmpv_gpu_context_fns libmpv_gpu_context_gl = {
     .api_name = MPV_RENDER_API_TYPE_OPENGL,
     .init = init,
+    .get_target_size = get_target_size,
     .wrap_fbo = wrap_fbo,
     .done_frame = done_frame,
     .destroy = destroy,

@@ -22,6 +22,10 @@ struct libmpv_gpu_context_fns {
     // API type is already checked by the caller.
     // Successful init must set ctx->ra.
     int (*init)(struct libmpv_gpu_context *ctx, mpv_render_param *params);
+    // Get the size of the surface passed to mpv_render_context_render() (via
+    // the params array). Returns a libmpv error code.
+    int (*get_target_size)(struct libmpv_gpu_context *ctx, mpv_render_param *params,
+                           int *out_w, int *out_h);
     // Wrap the surface passed to mpv_render_context_render() (via the params
     // array) into a ra_tex and return it. Returns a libmpv error code, and sets
     // *out to a temporary object on success. The returned object is valid until
