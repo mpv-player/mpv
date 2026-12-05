@@ -177,11 +177,8 @@ void ra_vk_ctx_uninit(struct ra_ctx *ctx)
     TA_FREEP(&ctx->swapchain);
 }
 
-pl_vulkan mppl_create_vulkan(struct vulkan_opts *opts,
-                             pl_vk_inst vkinst,
-                             pl_log pllog,
-                             VkSurfaceKHR surface,
-                             bool allow_software)
+bool mppl_create_vulkan(struct mpvk_ctx *vk, struct vulkan_opts *opts,
+                        const struct mppl_vulkan_params *params)
 {
     VkPhysicalDeviceFeatures2 features = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
@@ -462,6 +459,12 @@ pl_vulkan mppl_create_vulkan(struct vulkan_opts *opts,
     features.pNext = &synchronized_queues_feature;
 #endif
 
+    // libplacebo takes the union of all structures, also of the same type.
+    VkBaseOutStructure *last = (void *)&features;
+    while (last->pNext)
+        last = last->pNext;
+    last->pNext = (void *)params->features;
+
     AVUUID param_uuid = { 0 };
     bool is_uuid = opts->device &&
                    av_uuid_parse(opts->device, param_uuid) == 0;
@@ -473,13 +476,14 @@ pl_vulkan mppl_create_vulkan(struct vulkan_opts *opts,
     VkQueueFlags extra_queues = VK_QUEUE_VIDEO_DECODE_BIT_KHR |
                                 VK_QUEUE_OPTICAL_FLOW_BIT_NV;
 
-    mp_assert(pllog);
-    mp_assert(vkinst);
     struct pl_vulkan_params device_params = {
-        .instance = vkinst->instance,
-        .get_proc_addr = vkinst->get_proc_addr,
-        .surface = surface,
-        .allow_software = allow_software,
+        .instance = params->instance,
+        .get_proc_addr = params->get_proc_addr,
+        .surface = params->surface,
+        .device = params->device,
+        .allow_software = params->allow_software,
+        .extensions = params->extensions,
+        .num_extensions = params->num_extensions,
         .async_transfer = opts->async_transfer,
         .async_compute = opts->async_compute,
         .queue_count = opts->queue_count,
@@ -492,8 +496,12 @@ pl_vulkan mppl_create_vulkan(struct vulkan_opts *opts,
     if (is_uuid)
         av_uuid_copy(device_params.device_uuid, param_uuid);
 
-    return pl_vulkan_create(pllog, &device_params);
+    vk->vulkan = pl_vulkan_create(vk->pllog, &device_params);
+    if (!vk->vulkan)
+        return false;
 
+    vk->gpu = vk->vulkan->gpu;
+    return true;
 }
 
 bool ra_vk_ctx_init(struct ra_ctx *ctx, struct mpvk_ctx *vk,
@@ -509,12 +517,15 @@ bool ra_vk_ctx_init(struct ra_ctx *ctx, struct mpvk_ctx *vk,
     p->params = params;
     p->opts = mp_get_config_group(p, ctx->global, &vulkan_conf);
 
-    vk->vulkan = mppl_create_vulkan(p->opts, vk->vkinst, vk->pllog, vk->surface,
-                                    ctx->opts.allow_sw);
-    if (!vk->vulkan)
+    struct mppl_vulkan_params device_params = {
+        .instance = vk->vkinst->instance,
+        .get_proc_addr = vk->vkinst->get_proc_addr,
+        .surface = vk->surface,
+        .allow_software = ctx->opts.allow_sw,
+    };
+    if (!mppl_create_vulkan(vk, p->opts, &device_params))
         goto error;
 
-    vk->gpu = vk->vulkan->gpu;
     ctx->ra = ra_create_pl(vk->gpu, ctx->log);
     if (!ctx->ra)
         goto error;
