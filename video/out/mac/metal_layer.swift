@@ -43,21 +43,36 @@ class MetalLayer: CAMetalLayer {
     var previousColorspace: CGColorSpace?
     override var colorspace: CGColorSpace? {
         didSet {
-            if colorspace != previousColorspace { logState(property: "colorspace") }
+            if colorspace != previousColorspace {
+                logState(property: "colorspace")
+                flushTransaction()
+            }
             previousColorspace = colorspace
         }
     }
 
     override var edrMetadata: CAEDRMetadata? {
         didSet {
-            if edrMetadata != oldValue { logState(property: "HDR metadata") }
+            if edrMetadata != oldValue {
+                logState(property: "HDR metadata")
+                flushTransaction()
+            }
         }
     }
 
     override var wantsExtendedDynamicRangeContent: Bool {
         didSet {
-            if wantsExtendedDynamicRangeContent != oldValue { logState(property: "HDR") }
+            if wantsExtendedDynamicRangeContent != oldValue {
+                logState(property: "HDR")
+                flushTransaction()
+            }
         }
+    }
+
+    // MoltenVK sets these properties on the render thread, which has no run
+    // loop to commit the implicit transaction, so the change has to be flushed.
+    func flushTransaction() {
+        if !Thread.isMainThread { CATransaction.flush() }
     }
 
     override var displaySyncEnabled: Bool {
