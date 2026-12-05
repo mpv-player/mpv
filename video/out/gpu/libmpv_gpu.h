@@ -53,3 +53,4 @@ int libmpv_gpu_context_get_info(struct libmpv_gpu_context *ctx, mpv_render_param
 
 extern const struct libmpv_gpu_context_fns libmpv_gpu_context_gl;
 extern const struct libmpv_gpu_context_fns libmpv_gpu_context_d3d11;
+extern const struct libmpv_gpu_context_fns libmpv_gpu_context_vk;
