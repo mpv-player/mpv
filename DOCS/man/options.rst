@@ -7709,8 +7709,8 @@ them.
     (Only for ``--vo=gpu-next``)
 
     In ``auto`` mode (default), the reference white luminance is queried from
-    the system. This is currently only supported on Windows. If the system does
-    not provide a value, 203 cd/m² is assumed.
+    the system. This is currently only supported on Windows and macOS. If the
+    system does not provide a value, 203 cd/m² is assumed.
 
     .. note::
 

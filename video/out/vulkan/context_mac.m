@@ -61,6 +61,12 @@ static struct pl_color_space mac_vk_preferred_csp(struct ra_ctx *ctx)
     return [p->vo_mac preferredCsp];
 }
 
+static float mac_vk_preferred_ref_luma(struct ra_ctx *ctx)
+{
+    struct priv *p = ctx->priv;
+    return [p->vo_mac preferredRefLuma];
+}
+
 static bool mac_vk_check_visible(struct ra_ctx *ctx)
 {
     struct priv *p = ctx->priv;
@@ -97,6 +103,7 @@ static bool mac_vk_init(struct ra_ctx *ctx)
         .get_vsync = mac_vk_get_vsync,
         .color_depth = mac_vk_color_depth,
         .preferred_csp = mac_vk_preferred_csp,
+        .preferred_ref_luma = mac_vk_preferred_ref_luma,
         .check_visible = mac_vk_check_visible,
     };
 

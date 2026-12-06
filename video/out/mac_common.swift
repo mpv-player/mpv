@@ -118,6 +118,11 @@ class MacCommon: Common {
         return info.preferredCsp()
     }
 
+    @objc func preferredRefLuma() -> Float {
+        guard let info = displayInfo else { return 0 }
+        return info.preferredRefLuma()
+    }
+
     @objc func isVisible() -> Bool {
         return window?.occlusionState.contains(.visible) ?? false ||
                option.vo.force_render ||
