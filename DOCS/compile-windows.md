@@ -109,7 +109,7 @@ docker run --rm -v "$PWD:/mpv" -w /mpv ghcr.io/ffmpeg-builds/ffmpeg-builds/win64
    ninja -C build mpv.exe mpv.com
    ```
 
-   This will produce fully portabiel, statically linked, ``mpv.exe`` and ``mpv.com``
+   This will produce fully portable, statically linked, ``mpv.exe`` and ``mpv.com``
    binaries.
 
 #### Building libmpv
