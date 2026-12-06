@@ -574,7 +574,7 @@ local function get_align(align, frame, obj, margin)
     return (frame / 2) + (((frame / 2) - margin - (obj / 2)) * align)
 end
 
--- multiplies two alpha values, formular can probably be improved
+-- multiplies two alpha values, formula can probably be improved
 local function mult_alpha(alphaA, alphaB)
     return 255 - (((1-(alphaA/255)) * (1-(alphaB/255))) * 255)
 end
