@@ -182,6 +182,9 @@ class GLLayer: CAOpenGLLayer {
         }
     }
 
+#if compiler(>=6.4)
+    @diagnose(DeprecatedDeclaration, as: ignored, reason: "NSDisableScreenUpdates still used for atomic drawing")
+#endif
     func atomicDrawingStart() {
         if draw == .normal {
             NSDisableScreenUpdates()
@@ -189,6 +192,9 @@ class GLLayer: CAOpenGLLayer {
         }
     }
 
+#if compiler(>=6.4)
+    @diagnose(DeprecatedDeclaration, as: ignored, reason: "NSEnableScreenUpdates still used for atomic drawing")
+#endif
     func atomicDrawingEnd() {
         if draw.rawValue >= Draw.atomic.rawValue {
             NSEnableScreenUpdates()
