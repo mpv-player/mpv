@@ -316,8 +316,6 @@ struct vo_wayland_preferred_description_info {
     uint32_t icc_size;
 };
 
-static bool single_output_spanned(struct vo_wayland_state *wl);
-
 static bool check_for_resize(struct vo_wayland_state *wl, int edge_pixels,
                             enum xdg_toplevel_resize_edge *edges);
 static int get_mods(struct vo_wayland_seat *seat);
@@ -348,7 +346,7 @@ static void request_decoration_mode(struct vo_wayland_state *wl, uint32_t mode);
 static void rescale_geometry(struct vo_wayland_state *wl, double old_scale);
 static void set_geometry(struct vo_wayland_state *wl, bool resize);
 static void set_surface_scaling(struct vo_wayland_state *wl);
-static void update_output_scaling(struct vo_wayland_state *wl);
+static void update_output_scaling(struct vo_wayland_state *wl, bool force_rescale);
 static void update_output_geometry(struct vo_wayland_state *wl);
 static void destroy_offer(struct vo_wayland_data_offer *o);
 static void apply_toplevel_config(struct vo_wayland_state *wl);
@@ -1747,14 +1745,7 @@ static void surface_handle_preferred_buffer_scale(void *data,
     wl->pending_vo_events |= VO_EVENT_DPI;
     wl->need_rescale = true;
 
-    // Update scaling now.
-    if (single_output_spanned(wl))
-        update_output_scaling(wl);
-
-    if (!wl->current_output) {
-        wl->scaling = wl->pending_scaling;
-        wl->scaling_factor = scale;
-    }
+    update_output_scaling(wl, false);
 }
 
 static void surface_handle_preferred_buffer_transform(void *data,
@@ -2009,14 +2000,7 @@ static void preferred_scale(void *data,
                wl->pending_scaling / WAYLAND_SCALE_FACTOR);
     wl->need_rescale = true;
 
-    // Update scaling now.
-    if (single_output_spanned(wl))
-        update_output_scaling(wl);
-
-    if (!wl->current_output) {
-        wl->scaling = wl->pending_scaling;
-        wl->scaling_factor = wl->scaling / WAYLAND_SCALE_FACTOR;
-    }
+    update_output_scaling(wl, false);
 }
 
 static const struct wp_fractional_scale_v1_listener fractional_scale_listener = {
@@ -4141,7 +4125,7 @@ static void update_app_id(struct vo_wayland_state *wl)
 static void update_output_geometry(struct vo_wayland_state *wl)
 {
     if (wl->need_rescale) {
-        update_output_scaling(wl);
+        update_output_scaling(wl, true);
         return;
     }
 
@@ -4165,11 +4149,18 @@ static void update_output_geometry(struct vo_wayland_state *wl)
         wl->pending_vo_events |= VO_EVENT_RESIZE;
 }
 
-static void update_output_scaling(struct vo_wayland_state *wl)
+static void update_output_scaling(struct vo_wayland_state *wl, bool force_rescale)
 {
+    bool rescale = force_rescale || single_output_spanned(wl);
+    if (!rescale && wl->current_output)
+        return;
+
     double old_scale = wl->scaling;
     wl->scaling = wl->pending_scaling;
     wl->scaling_factor = wl->scaling / WAYLAND_SCALE_FACTOR;
+    if (!rescale)
+        return;
+
     rescale_geometry(wl, old_scale);
     set_geometry(wl, false);
     wl->need_rescale = false;
