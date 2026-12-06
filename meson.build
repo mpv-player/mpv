@@ -1717,6 +1717,18 @@ if features['macos-touchbar']
     swift_sources += files('osdep/mac/touch_bar.swift')
 endif
 
+features += {'macos-avfoundation': features['cocoa'] and features['swift'] and features['avfoundation']}
+features += {'macos-14-features': macos_sdk_version.version_compare('>= 14')}
+features += {'macos-26-features': macos_sdk_version.version_compare('>= 26')}
+if features['macos-avfoundation']
+    sources += files('video/out/vo_avfoundation.m')
+    if features['videotoolbox-pl']
+        dependencies += dependency('appleframeworks', modules: ['Metal', 'CoreGraphics'])
+        sources += files('video/out/avfoundation_pq.m')
+    endif
+    swift_sources += files('video/out/mac/avfoundation.swift')
+endif
+
 if features['swift'] and swift_sources.length() > 0
     subdir('osdep/mac')
 endif
