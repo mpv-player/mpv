@@ -7213,14 +7213,6 @@ them.
     :contentBackground:     The standard macOS content background material.
     :underWindowBackground: The standard macOS under window background material.
     :underPageBackground:   The standard macOS under page background material.
-                            (deprecated in macOS 10.14+)
-    :dark:                  The standard macOS dark material.
-                            (deprecated in macOS 10.14+)
-    :light:                 The standard macOS light material.
-    :mediumLight:           The standard macOS mediumLight material.
-                            (deprecated in macOS 10.14+)
-    :ultraDark:             The standard macOS ultraDark material.
-                            (deprecated in macOS 10.14+)
 
 ``--macos-title-bar-color=<color>``
     Sets the color of the title bar (default: completely transparent). Is
