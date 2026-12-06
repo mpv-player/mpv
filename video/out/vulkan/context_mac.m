@@ -15,6 +15,8 @@
  * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "osdep/mac/compat.h"
+
 #import <QuartzCore/QuartzCore.h>
 
 #include "video/out/gpu/context.h"

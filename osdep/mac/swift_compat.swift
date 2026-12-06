@@ -44,6 +44,16 @@ extension NSDraggingInfo {
 }
 #endif
 
+extension View {
+#if compiler(>=6.4)
+    @diagnose(DeprecatedDeclaration, as: ignored, reason: "still needed for cocoa-cb")
+#endif
+    func setOpenGLProperties() {
+        wantsBestResolutionOpenGLSurface = true
+        wantsExtendedDynamicRangeOpenGLSurface = true
+    }
+}
+
 #if !HAVE_MACOS_12_FEATURES && HAVE_MACOS_11_FEATURES
 @available(macOS 11.0, *)
 extension CGColorSpace {
