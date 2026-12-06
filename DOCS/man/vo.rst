@@ -432,7 +432,8 @@ Available video output drivers are:
         Use shared memory objects to transfer image data to the terminal.
         This is much faster than sending the data as escape codes, but is not
         supported by as many terminals. It also only works on the local machine
-        and not via e.g. SSH connections.
+        and not via e.g. SSH connections. If the terminal falls behind, mpv
+        sends frames inline until a shared memory object is available again.
 
         This option is not implemented on Windows.
 
