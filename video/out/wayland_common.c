@@ -2840,7 +2840,7 @@ static void registry_handle_add(void *data, struct wl_registry *reg, uint32_t id
 
         output->wl     = wl;
         output->id     = id;
-        output->scale  = 1;
+        output->scale  = WAYLAND_SCALE_FACTOR;
         output->name   = talloc_strdup(output, "");
         output->make   = talloc_strdup(output, "");
         output->model  = talloc_strdup(output, "");
