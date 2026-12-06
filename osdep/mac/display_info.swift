@@ -22,6 +22,7 @@ class DisplayInfo {
 
     let lock: NSLock = NSLock()
     var csp = pl_color_space()
+    var refLuma: Float = 0
 
     init(screen: NSScreen, log: LogHelper) {
         self.log = log
@@ -29,16 +30,23 @@ class DisplayInfo {
     }
 
     func update(screen: NSScreen) {
-        let newCsp = cspFrom(screen: screen)
+        let info = infoFrom(screen: screen)
 
-        lock.withLock { csp = newCsp }
+        lock.withLock {
+            csp = info.csp
+            refLuma = info.refLuma
+        }
     }
 
     func preferredCsp() -> pl_color_space {
         return lock.withLock { csp }
     }
 
-    private func cspFrom(screen: NSScreen) -> pl_color_space {
+    func preferredRefLuma() -> Float {
+        return lock.withLock { refLuma }
+    }
+
+    private func infoFrom(screen: NSScreen) -> (csp: pl_color_space, refLuma: Float) {
         var cspNew = pl_color_space()
 
         // only p3 and sRGB are available to check in AppKit
@@ -58,18 +66,22 @@ class DisplayInfo {
         // SDR Display
         if potential <= 1.0 {
             cspNew.transfer = PL_COLOR_TRC_SRGB
-            return cspNew
+            return (cspNew, 0)
         }
 
         // the max EDR values are relative float values
-        // 1.0 equals reference white 203 nits (PL_COLOR_SDR_WHITE)
+        // 1.0 equals reference white
+        //     100 nits on reference modes
+        //     203 nits (PL_COLOR_SDR_WHITE) otherwise
         // scale max luma by max EDR values relative to assumed reference white
-        let edrScale = reference > 0.0 ? reference : current
+        let isReferenceMode = reference > 0.0
+        let refLuma = isReferenceMode ? 100.0 : PL_COLOR_SDR_WHITE
+        let edrScale = isReferenceMode ? reference : current
         cspNew.transfer = PL_COLOR_TRC_PQ
-        cspNew.hdr.max_luma = PL_COLOR_SDR_WHITE * edrScale
+        cspNew.hdr.max_luma = refLuma * edrScale
 
-        log.verbose("Display Max Luma: \(cspNew.hdr.max_luma)")
+        log.verbose("Display Max Luma: \(cspNew.hdr.max_luma) - Reference White: \(refLuma)")
 
-        return cspNew
+        return (cspNew, refLuma)
     }
 }
