@@ -29,19 +29,6 @@ class TitleBar: NSVisualEffectView {
         return ([.closeButton, .miniaturizeButton, .zoomButton] as [NSWindow.ButtonType]).compactMap { common.window?.standardWindowButton($0) }
     }
 
-    override var material: NSVisualEffectView.Material {
-        get { return super.material }
-        set {
-            super.material = newValue
-            // fix for broken deprecated materials
-            if material == .light || material == .dark || material == .mediumLight || material == .ultraDark {
-                state = .active
-            } else {
-                state = .followsWindowActiveState
-            }
-        }
-    }
-
     init(frame: NSRect, window: NSWindow, common com: Common) {
         let f = NSRect(x: 0, y: frame.size.height - TitleBar.height, width: frame.size.width, height: TitleBar.height + 1)
         common = com
@@ -127,10 +114,6 @@ class TitleBar: NSVisualEffectView {
             case MAC_MAT_CONTENT_BACKGROUND: return .contentBackground
             case MAC_MAT_UNDER_WINDOW_BACKGROUND: return .underWindowBackground
             case MAC_MAT_UNDER_PAGE_BACKGROUND: return .underPageBackground
-            case MAC_MAT_DARK: return .dark
-            case MAC_MAT_LIGHT: return .light
-            case MAC_MAT_MEDIUM_LIGHT: return .mediumLight
-            case MAC_MAT_ULTRA_DARK: return .ultraDark
             default: return .titlebar
             }
         }()
