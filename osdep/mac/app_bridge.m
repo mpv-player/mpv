@@ -16,6 +16,7 @@
  */
 
 #include "config.h"
+#include "osdep/mac/compat.h"
 
 #import "osdep/mac/app_bridge_objc.h"
 
