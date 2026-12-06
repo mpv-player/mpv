@@ -1,0 +1,1 @@
+add support for `--hdr-reference-white=auto` on macvk context

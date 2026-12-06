@@ -7436,9 +7436,9 @@ them.
     This can be used for "HDR passthrough" and to set the output colorspace
     for SDR content. In ``auto`` mode, the target colorspace is only set if the
     current display parameters are known. Currently, this is supported on
-    Wayland, D3D11 and winvk contexts. The ``yes`` option will always try to set
-    the colorspace, you may need to adjust the ``--target-*`` options to match
-    your display capabilities.
+    Wayland, D3D11, winvk and macvk contexts. The ``yes`` option will always try
+    to set the colorspace, you may need to adjust the ``--target-*`` options to
+    match your display capabilities.
     Requires a supporting driver and ``--vo=gpu-next``. (Default: ``auto``)
 
     .. note::
@@ -7709,8 +7709,8 @@ them.
     (Only for ``--vo=gpu-next``)
 
     In ``auto`` mode (default), the reference white luminance is queried from
-    the system. This is currently only supported on Windows. If the system does
-    not provide a value, 203 cd/m² is assumed.
+    the system. This is currently only supported on Windows and macOS. If the
+    system does not provide a value, 203 cd/m² is assumed.
 
     .. note::
 
