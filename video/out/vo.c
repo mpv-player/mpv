@@ -1151,7 +1151,7 @@ static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int
         l->drop_flip = 0;
     }
     l->held = MPMIN(l->held, rest);
-    if (rest > l->held) {
+    if (rest > l->held && !late_frame_catches_up(in, duration)) {
         MP_VERBOSE(vo, "Timed frames shown %d vsyncs late, dropping one to drain the queue\n", rest);
         l->drop = true;
         l->drop_level = late;
