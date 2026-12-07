@@ -1062,7 +1062,7 @@ static bool late_frame_catches_up(struct vo_internal *in, int64_t duration)
 // the queue behind it never gets a free vsync and is shown in order however
 // early the frames are presented. That is taken out by dropping a frame.
 static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int64_t display_time,
-                                   int64_t duration)
+                                   int64_t duration, bool can_drop)
 {
     struct vo_internal *in = vo->in;
     struct timed_lateness *l = &in->late;
@@ -1151,7 +1151,7 @@ static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int
         l->drop_flip = 0;
     }
     l->held = MPMIN(l->held, rest);
-    if (rest > l->held && !late_frame_catches_up(in, duration)) {
+    if (rest > l->held && can_drop && !late_frame_catches_up(in, duration)) {
         MP_VERBOSE(vo, "Timed frames shown %d vsyncs late, dropping one to drain the queue\n", rest);
         l->drop = true;
         l->drop_level = late;
@@ -1387,6 +1387,7 @@ static bool render_frame(struct vo *vo)
         int64_t prev_drop_count = vo->in->drop_count;
         // Read it before unlocking, in case the frame gets freed by the VO (VO_CAP_FRAMEOWNER).
         bool display_synced = frame->display_synced;
+        bool can_drop = frame->can_drop;
         // Can the core queue new video now? Non-display-sync uses a separate
         // timer instead, but possibly benefits from preparing a frame early.
         bool can_queue = !in->frame_queued &&
@@ -1446,7 +1447,7 @@ static bool render_frame(struct vo *vo)
             set_presentation_delay(vo, INT64_MIN);
         }
         if (shown && shown->due)
-            check_timed_frame_late(vo, shown_flip, shown->due, vsync.displayed_time, duration);
+            check_timed_frame_late(vo, shown_flip, shown->due, vsync.displayed_time, duration, can_drop);
         if (shown && shown->pts)
             check_display_rate(in, shown->time, vsync.displayed_time);
         bool grid = have_feedback && in->vsync_interval > 1 &&
