@@ -137,7 +137,8 @@ struct timed_lateness {
     bool drop;                      // drop the next timed frame
     int64_t drop_flip;              // first flip after the last queue drop, 0 once it is judged
     int drop_level;                 // lateness right before that drop
-    int held;                       // lateness a queue drop did not take out
+    int held;                       // lateness queue drops did not take out
+    bool unmoved;                   // the last queue drop did not change the lateness
 };
 
 struct vo_internal {
@@ -819,6 +820,7 @@ static void forget_frames(struct vo *vo)
     in->late.drop = false;
     in->late.drop_flip = 0;
     in->late.held = 0;
+    in->late.unmoved = false;
     talloc_free(in->frame_queued);
     in->frame_queued = NULL;
     in->current_frame_id += VO_MAX_REQ_FRAMES + 1;
@@ -1132,15 +1134,20 @@ static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int
     }
     // What the lead cannot take is left to queue drops. The first frames
     // after one tell what it did. A drop that lowered the lateness drained a
-    // queue, and the next one is tried whatever an earlier one found. One
-    // that left it as it was has met a pipeline that holds the frames that
-    // long, there is no queue to drain. More lateness than before is another
-    // stall and says nothing about the drop.
+    // queue, and the next one is tried whatever an earlier one found. Two in
+    // a row that left it as it was mean the pipeline holds the frames that
+    // long, there is no queue to drain. A single one can be undone by a
+    // stall right after it. More lateness than before is another stall and
+    // says nothing about the drop.
     if (l->drop_flip) {
-        if (rest < l->drop_level)
+        if (!rest || rest < l->drop_level) {
             l->held = 0;
-        else if (rest == l->drop_level)
-            l->held = rest;
+            l->unmoved = false;
+        } else if (rest == l->drop_level) {
+            if (l->unmoved)
+                l->held = rest;
+            l->unmoved = !l->unmoved;
+        }
         l->drop_flip = 0;
     }
     l->held = MPMIN(l->held, rest);
