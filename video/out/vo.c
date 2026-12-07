@@ -1069,8 +1069,8 @@ static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int
     // Each flip once, and none from before the last restart.
     if (flip <= l->judged)
         return;
+    bool after_previous = display_time - l->shown < in->vsync_interval * (flip - l->judged + 0.75);
     l->judged = flip;
-    bool after_previous = display_time - l->shown < in->vsync_interval * 1.75;
     l->shown = display_time;
     // A time within an eighth of a vsync of the middle between two vsyncs is
     // neither of them. DXGI times some presents half a vsync before the vsync
