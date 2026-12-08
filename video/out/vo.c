@@ -124,6 +124,7 @@ struct present_record {
     int64_t time;                   // when flip_page() was called, 0 for a redraw
     int64_t pts;                    // of the frame, 0 for a display synced one
     int64_t due;                    // vsync the frame was due on, 0 if none
+    bool probe;                     // presented a quarter vsync off, see render_frame()
 };
 
 // Lateness of the timed frames and what is done about it, see
@@ -195,9 +196,16 @@ struct vo_internal {
     int64_t last_due;               // vsync the last presented timed frame was due on, 0 if none
     double round_edge;              // phase between two vsyncs past which a frame goes on the later one
     struct timed_lateness late;
-    double shown_at_once;           // share of the recent frames the display showed right when presented
-    enum vo_refresh_kind refresh_kind; // the backend's word on the display, from the last flip
-    bool follows;                   // the display shows presents immediately, logged when it changes
+    // Display detection, see check_display_rate().
+    enum vo_refresh_kind detected_kind; // detected from the feedback
+    int64_t prev_present;               // present time of the last frame
+    int64_t prev_display;               // display time of that frame
+    double fixed_votes;                 // average of the recent votes, 1 for fixed, -1 against
+    int64_t probe_flip;                 // flip count at the last probe
+    bool probe_late;                    // probes are presented late instead of early
+    bool fullscreen;                    // last fullscreen state
+    enum vo_refresh_kind refresh_kind;  // reported by the backend
+    enum vo_refresh_kind display_kind;  // currently used for presentation
 
     struct vo_frame *current_frame; // last frame queued to the VO
 
@@ -453,7 +461,7 @@ static void check_estimated_display_fps(struct vo *vo)
     struct vo_internal *in = vo->in;
 
     bool use_estimated = false;
-    if (!in->follows &&
+    if (in->display_kind != VO_REFRESH_VARIABLE &&
         in->num_total_vsync_samples >= MAX_VSYNC_SAMPLES / 2 &&
         in->estimated_vsync_interval <= 1e9 / 20.0 &&
         in->estimated_vsync_interval >= 1e9 / 400.0)
@@ -609,6 +617,9 @@ static void update_display_fps(struct vo *vo)
 {
     struct vo_internal *in = vo->in;
     mp_mutex_lock(&in->lock);
+    bool changed = (in->internal_events & VO_EVENT_WIN_STATE) ||
+                   in->fullscreen != vo->opts->fullscreen;
+    in->fullscreen = vo->opts->fullscreen;
     if (in->internal_events & VO_EVENT_WIN_STATE) {
         in->internal_events &= ~(unsigned)VO_EVENT_WIN_STATE;
 
@@ -633,14 +644,19 @@ static void update_display_fps(struct vo *vo)
         in->nominal_vsync_interval =  display_fps > 0 ? 1e9 / display_fps : 0;
         in->vsync_interval = MPMAX(in->nominal_vsync_interval, 1);
         in->vsync_grid = 0;
-        in->shown_at_once = 0;
         in->display_fps = display_fps;
+        changed = true;
 
         MP_VERBOSE(vo, "Assuming %f FPS for display sync.\n", display_fps);
 
         // make sure to update the player
         in->queued_events |= VO_EVENT_WIN_STATE;
         wakeup_core(vo);
+    }
+    if (changed) {
+        in->detected_kind = VO_REFRESH_UNKNOWN;
+        in->prev_present = 0;
+        in->fixed_votes = 0;
     }
 
     mp_mutex_unlock(&in->lock);
@@ -1061,6 +1077,13 @@ static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int
     if (fabs(behind - round(behind)) > 0.375)
         return;
     int late = lrint(behind);
+    // Probes do not count for the lateness. After one shown early the next
+    // ones are presented late, and the other way round.
+    if (in->presents[flip % MP_ARRAY_SIZE(in->presents)].probe) {
+        if (late)
+            in->probe_late = late < 0;
+        return;
+    }
     // Below the refresh rate a late frame shown on the vsync right after the
     // previous frame waited behind it. That queue drains by itself through
     // the vsyncs without a new frame and says nothing about the pipeline.
@@ -1138,6 +1161,33 @@ static void record_present(struct vo_internal *in, struct present_record present
     in->presents[in->flips++ % MP_ARRAY_SIZE(in->presents)] = present;
 }
 
+// Detect whether the display has a fixed refresh rate, for backends that do
+// not report it. Frames presented a fraction of a vsync apart are shown a
+// whole number of vsyncs apart only by a fixed rate display, regardless of
+// its latency. Variable decision is locked until update_display_fps() resets it.
+static void check_display_rate(struct vo_internal *in, int64_t present, int64_t display)
+{
+    if (in->detected_kind == VO_REFRESH_VARIABLE)
+        return;
+    double present_step = (present - in->prev_present) / in->vsync_interval;
+    double display_step = (display - in->prev_display) / in->vsync_interval;
+    // vsync_interval is not exact enough to compare frames further apart.
+    bool recent = in->prev_present && present - in->prev_present < MP_TIME_S_TO_NS(1);
+    in->prev_present = present;
+    in->prev_display = display;
+    double moved = fabs(present_step - round(present_step));
+    double off = fabs(display_step - round(display_step));
+    // Skip ambiguous steps that cannot reliably indicate the display type.
+    if (!recent || present_step < 1.5 || moved < 0.125 || off > 0.375)
+        return;
+    in->fixed_votes += ((off < MPMIN(moved, 0.25) / 2 ? 1 : -1) - in->fixed_votes) / 16;
+    // 3/4 recent votes have to agree.
+    if (in->fixed_votes < -0.5)
+        in->detected_kind = VO_REFRESH_VARIABLE;
+    else if (in->fixed_votes > 0.5)
+        in->detected_kind = VO_REFRESH_FIXED;
+}
+
 // On Windows a sleep ends up to 1 ms late, adjust for that.
 #ifdef _WIN32
 #define SLEEP_SLACK_NS MP_TIME_MS_TO_NS(1)
@@ -1196,25 +1246,21 @@ static bool render_frame(struct vo *vo)
     // A display with a variable refresh rate refreshes when a frame is
     // presented, below its maximum rate, and shows it after its lag alone. A
     // frame presented half a vsync before a vsync is then shown half a vsync
-    // early, so the frames go out at their pts there. Such a display is told
-    // by the frames placed on the vsync grid that it shows at once instead of
-    // on the vsync, its lag is around a millisecond here. Most of the recent
-    // frames have to agree, a single one proves nothing either way: DXGI times
-    // one present in ten half a vsync before its vsync on an idle desktop,
-    // and a compositor repainting for something else holds the presents of a
-    // display that follows for a moment.
-    bool follows = in->refresh_kind == VO_REFRESH_VARIABLE ||
-                   (in->refresh_kind != VO_REFRESH_FIXED && in->shown_at_once > 0.5);
-    if (follows != in->follows) {
-        MP_VERBOSE(vo, follows ? "Display shows presents immediately\n"
-                               : "Display shows presents on its vsyncs\n");
-        in->follows = follows;
-        // The change moves the presents by up to a vsync, and the display
-        // takes two or three frames to settle on the new cadence, below its
-        // range it repeats frames on its own. Counted, those frames undo a
-        // change made at the middle, so the average starts at the new state.
-        in->shown_at_once = follows;
+    // early, so the frames go out at their pts there. If the backend does not
+    // report the kind, check_display_rate() detects it.
+    enum vo_refresh_kind kind = in->refresh_kind;
+    if (kind == VO_REFRESH_UNKNOWN)
+        kind = in->detected_kind;
+    if (kind != in->display_kind) {
+        static const char *const refresh_kind_names[] = {
+            [VO_REFRESH_UNKNOWN]  = "not known to be fixed or variable",
+            [VO_REFRESH_FIXED]    = "fixed",
+            [VO_REFRESH_VARIABLE] = "variable",
+        };
+        MP_VERBOSE(vo, "Display refresh rate is %s\n", refresh_kind_names[kind]);
+        in->display_kind = kind;
     }
+    bool follows = kind == VO_REFRESH_VARIABLE;
 
     // When the presentation feedback gives the vsyncs of the display, a timed
     // frame is due on the vsync nearest to its pts and is presented half a
@@ -1230,6 +1276,7 @@ static bool render_frame(struct vo *vo)
     // refresh rate. Frames elsewhere between the vsyncs leave the edge alone,
     // at 24 fps on 60 Hz every second frame is half a vsync from the others.
     int64_t due = 0;
+    bool probe = false;
     if (!frame->display_synced && !follows && duration >= 0 && in->vsync_grid &&
         now - in->vsync_grid < MP_TIME_S_TO_NS(1))
     {
@@ -1241,6 +1288,18 @@ static bool render_frame(struct vo *vo)
                             : MPMIN(MPMAX(in->round_edge, phase + 0.1), 0.6);
         due = in->vsync_grid + (int64_t)(in->vsync_interval * (below + up));
         target = due - (int64_t)(in->vsync_interval * (1 + in->late.lead) / 2);
+        // Placed frames look the same on fixed and VRR displays. Present some
+        // a quarter vsync off so check_display_rate() can detect the display
+        // kind. Only frames due two or more vsyncs after the last one are
+        // considered for probing, a VRR display may rate limit closer ones.
+        probe = in->refresh_kind == VO_REFRESH_UNKNOWN && late_frame_catches_up(in, duration) &&
+                now - in->prev_present < MP_TIME_S_TO_NS(1) &&
+                due - in->last_due > in->vsync_interval * 1.5 &&
+                in->flips - in->probe_flip >= (in->fixed_votes > 0.5 ? 9 : 3);
+        if (probe) {
+            in->probe_flip = in->flips;
+            target += (int64_t)(in->vsync_interval / 4) * (in->probe_late ? 1 : -1);
+        }
     }
     // The frame rate counts as matched to the refresh rate when a frame that
     // waits a vsync behind another does not catch up within a second. A
@@ -1338,7 +1397,7 @@ static bool render_frame(struct vo *vo)
 
         stats_time_end(in->stats, "video-draw");
 
-        wait_until(target, follows);
+        wait_until(target, follows || probe);
 
         stats_time_start(in->stats, "video-flip");
 
@@ -1364,7 +1423,7 @@ static bool render_frame(struct vo *vo)
         in->rendering = false;
 
         in->refresh_kind = have_feedback ? vsync.refresh_kind : VO_REFRESH_UNKNOWN;
-        record_present(in, (struct present_record){present_time, pts, due});
+        record_present(in, (struct present_record){present_time, pts, due, probe});
         // The flip the backend reports as displayed, if it measured the time
         // and the flip is one of the last.
         int64_t shown_flip = in->flips - 1 - vsync.displayed_age;
@@ -1381,11 +1440,10 @@ static bool render_frame(struct vo *vo)
         }
         if (shown && shown->due)
             check_timed_frame_late(vo, shown_flip, shown->due, vsync.displayed_time, duration);
-        if (shown && (shown->due || in->follows)) {
-            bool at_once = vsync.displayed_time - shown->time < in->vsync_interval / 4;
-            in->shown_at_once += (at_once - in->shown_at_once) / 16;
-        }
-        bool grid = have_feedback && in->vsync_interval > 1 && !in->follows;
+        if (shown && shown->pts)
+            check_display_rate(in, shown->time, vsync.displayed_time);
+        bool grid = have_feedback && in->vsync_interval > 1 &&
+                    in->display_kind != VO_REFRESH_VARIABLE;
         bool on_grid = grid && update_vsync_grid(in, display_time);
         update_vsync_timing_after_swap(vo, display_time, grid, on_grid);
     }
