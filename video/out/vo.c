@@ -1129,8 +1129,9 @@ static void check_timed_frame_late(struct vo *vo, int64_t flip, int64_t due, int
         if (!hide)
             rest = shared;
     } else if (shared < 0) {
-        // Frames are early by the lead alone, it comes down by all of it.
-        l->lead = MPMAX(l->lead + 2 * shared, 0);
+        // Frames are early by the lead alone. Three early by the same vsyncs
+        // take all of it off, otherwise half a vsync, like the late ones.
+        l->lead = MPMAX(l->lead + (low == high ? 2 * shared : -1), 0);
     }
     // What the lead cannot take is left to queue drops. The first frames
     // after one tell what it did. A drop that lowered the lateness drained a
