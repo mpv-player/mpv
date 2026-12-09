@@ -1380,6 +1380,8 @@ static bool render_frame(struct vo *vo)
     in->expecting_vsync = use_vsync;
 
     if (in->dropped_frame) {
+        MP_TRACE(vo, "drop: pts=%.6f due=%.6f start=%.6f lost=%d drain=%d\n", MP_TIME_NS_TO_S(pts),
+                 MP_TIME_NS_TO_S(due), MP_TIME_NS_TO_S(now), lost, drain);
         in->drop_count += 1;
         wakeup_core(vo);
     } else {
@@ -1440,6 +1442,14 @@ static bool render_frame(struct vo *vo)
         if (vsync.displayed_time > 0 && !vsync.displayed_estimated && shown_flip >= 0 &&
             vsync.displayed_age < MP_ARRAY_SIZE(in->presents))
             shown = &in->presents[shown_flip % MP_ARRAY_SIZE(in->presents)];
+        MP_TRACE(vo, "flip %"PRId64": pts=%.6f due=%.6f lead=%d probe=%d target=%.6f start=%.6f "
+                 "present=%.6f done=%.6f kind=%d/%d votes=%.2f vsync=%.9f shown=%"PRId64" "
+                 "displayed=%.6f estimated=%d\n",
+                 in->flips - 1, MP_TIME_NS_TO_S(pts), MP_TIME_NS_TO_S(due), in->late.lead, probe,
+                 MP_TIME_NS_TO_S(target), MP_TIME_NS_TO_S(now), MP_TIME_NS_TO_S(present_time),
+                 MP_TIME_NS_TO_S(mp_time_ns()), in->refresh_kind, kind, in->fixed_votes,
+                 MP_TIME_NS_TO_S(in->vsync_interval), shown_flip,
+                 MP_TIME_NS_TO_S(vsync.displayed_time), vsync.displayed_estimated);
         if (shown && shown->pts) {
             set_presentation_delay(vo, vsync.displayed_time - shown->pts);
         } else if (due && have_feedback) {
