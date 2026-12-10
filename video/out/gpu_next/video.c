@@ -282,9 +282,10 @@ static void free_dr_buf(void *opaque, uint8_t *data)
 
     for (int i = 0; i < p->num_dr_buffers; i++) {
         if (p->dr_buffers[i]->data == data) {
-            pl_buf_destroy(p->gpu, &p->dr_buffers[i]);
+            pl_buf buf = p->dr_buffers[i];
             MP_TARRAY_REMOVE_AT(p->dr_buffers, p->num_dr_buffers, i);
             mp_mutex_unlock(&p->dr_lock);
+            pl_buf_destroy(p->gpu, &buf);
             return;
         }
     }
