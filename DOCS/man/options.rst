@@ -6251,7 +6251,7 @@ them.
     The slope of the sigmoid curve used for ``--sigmoid-upscaling``, must be a
     float between 1.0 and 20.0. Defaults to 6.5 if not specified.
 
-``--interpolation``
+``--interpolation=<no|yes|motion>``
     Reduce stuttering caused by mismatches in the video fps and display refresh
     rate (also known as judder).
 
@@ -6261,6 +6261,10 @@ them.
     This essentially attempts to interpolate the missing frames by convoluting
     the video along the temporal axis. The filter used can be controlled using
     the ``--tscale`` setting.
+
+    With ``motion``, the missing frames are interpolated along the motion
+    estimated between two video frames instead. Where that is not possible, it
+    falls back to ``yes``. (``--vo=gpu-next`` only)
 
     Enabling this at runtime may require setting ``--hwdec-extra-frames``, as
     the hardware decoder's surface pool is sized at decoder initialization.

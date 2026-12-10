@@ -1,1 +1,2 @@
 add `vo-passes/motion`
+add `motion` choice to `--interpolation`
