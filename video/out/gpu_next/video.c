@@ -135,6 +135,8 @@ struct mppl_video {
     struct overlay_state osd_state;
 
     uint64_t last_id;
+    double queue_pts[VO_MAX_REQ_FRAMES];
+    double queue_pts_offset;
     uint64_t osd_sync;
     double last_pts;
     bool is_interpolated;
@@ -1316,6 +1318,15 @@ static struct frame_params get_frame_params(struct mppl_video *p, struct vo_fram
     return (struct frame_params){ params, can_interpolate, pts_offset };
 }
 
+// PTS of the current frame in the queue. A frame that was not pushed yet is
+// assumed to have the same offset as the last pushed one.
+static double frame_queue_pts(struct mppl_video *p, struct vo_frame *frame)
+{
+    if (frame->frame_id > p->last_id)
+        return frame->current->pts + p->queue_pts_offset;
+    return p->queue_pts[frame->frame_id % VO_MAX_REQ_FRAMES];
+}
+
 static void reset_queue(struct mppl_video *p)
 {
     pl_queue_reset(p->queue);
@@ -1360,10 +1371,10 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
     struct pl_source_frame vpts;
     if (frame->current && !p->want_reset && !p->want_seek_reset) {
         if (pl_queue_peek(p->queue, 0, &vpts) &&
-            frame->current->pts + MPMAX(0, pts_offset) < vpts.pts)
+            frame_queue_pts(p, frame) + MPMAX(0, pts_offset) < vpts.pts)
         {
             MP_VERBOSE(p, "Forcing queue refill, PTS(%f + %f | %f) < VPTS(%f)\n",
-                       frame->current->pts, pts_offset,
+                       frame_queue_pts(p, frame), pts_offset,
                        frame->ideal_frame_vsync_duration, vpts.pts);
             p->want_reset = true;
         }
@@ -1371,7 +1382,7 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
 
     // Push all incoming frames into the frame queue
     for (int n = 0; n < frame->num_frames; n++) {
-        int id = frame->frame_id + n;
+        uint64_t id = frame->frame_id + n;
 
         if (p->want_reset)
             reset_queue(p);
@@ -1389,8 +1400,18 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
         mpi->priv = fp;
         fp->p = p;
 
+        // Un-round the PTS relative to the last pushed frame, which may be
+        // more than one frame back. If that fails, keep the offset of that
+        // frame to preserve the distance between them.
+        double pts = mpi->pts;
+        double prev = p->queue_pts[p->last_id % VO_MAX_REQ_FRAMES];
+        if (p->last_id && !mp_pts_unround(prev, frame->approx_duration * (id - p->last_id), &pts))
+            pts += p->queue_pts_offset;
+        p->queue_pts_offset = pts - mpi->pts;
+        p->queue_pts[id % VO_MAX_REQ_FRAMES] = pts;
+
         pl_queue_push(p->queue, &(struct pl_source_frame) {
-            .pts = mpi->pts,
+            .pts = pts,
             .duration = can_interpolate ? frame->approx_duration : 0,
             .frame_data = mpi,
             .map = map_frame,
@@ -1563,7 +1584,7 @@ void mppl_video_skip_frame(struct mppl_video *p, struct vo_frame *frame)
     if (frame->current) {
         // Advance the queue state to the current PTS to discard unused frames
         struct pl_queue_params qparams = *pl_queue_params(
-            .pts = frame->current->pts + fpar.pts_offset,
+            .pts = frame_queue_pts(p, frame) + fpar.pts_offset,
             .radius = pl_frame_mix_radius(&fpar.params),
             .vsync_duration = fpar.can_interpolate ? frame->ideal_frame_vsync_duration : 0,
             .drift_compensation = 0,
@@ -1659,8 +1680,9 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
     struct pl_frame_mix mix = {0};
     if (frame->current) {
         // Update queue state
+        double pts = frame_queue_pts(p, frame);
         struct pl_queue_params qparams = *pl_queue_params(
-            .pts = frame->current->pts + pts_offset,
+            .pts = pts + pts_offset,
             .radius = pl_frame_mix_radius(&params),
             .vsync_duration = can_interpolate ? frame->ideal_frame_vsync_duration : 0,
             .interpolation_threshold = opts->interpolation_threshold,
@@ -1673,8 +1695,8 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
         // this case, start from the first available frame.
         struct pl_source_frame first;
         if (pl_queue_peek(p->queue, 0, &first) && qparams.pts < first.pts) {
-            if (first.pts != frame->current->pts)
-                MP_VERBOSE(p, "Current PTS(%f) != VPTS(%f)\n", frame->current->pts, first.pts);
+            if (first.pts != pts)
+                MP_VERBOSE(p, "Current PTS(%f) != VPTS(%f)\n", pts, first.pts);
             MP_VERBOSE(p, "Clamping first frame PTS from %f to %f\n", qparams.pts, first.pts);
             qparams.pts = first.pts;
         }
