@@ -1312,6 +1312,10 @@ static struct frame_params get_frame_params(struct mppl_video *p, struct vo_fram
     params.preserve_mixing_cache = p->next_opts->inter_preserve && !frame->still;
     if (frame->still || p->paused)
         params.frame_mixer = NULL;
+#if PL_API_VER >= 414
+    if (!can_interpolate)
+        params.frame_interp_params = NULL;
+#endif
 
     if (frame->current && frame->current->params.vflip) {
         pl_matrix2x2 m = { .m = {{1, 0}, {0, -1}}, };
@@ -2770,6 +2774,10 @@ static void update_render_options(struct mppl_video *p)
     pars->params.downscaler = map_scaler(p, SCALER_DSCALE);
     pars->params.plane_upscaler = map_scaler(p, SCALER_CSCALE);
     pars->params.frame_mixer = opts->interpolation ? map_scaler(p, SCALER_TSCALE) : NULL;
+#if PL_API_VER >= 414
+    pars->params.frame_interp_params =
+        opts->interpolation == INTERPOLATION_MOTION ? &pars->frame_interp_params : NULL;
+#endif
 
     // Request as many frames as required from the decoder, depending on the
     // speed VPS/FPS ratio libplacebo may need more frames. Request frames up to

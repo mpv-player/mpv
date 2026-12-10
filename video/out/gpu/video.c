@@ -545,7 +545,10 @@ const struct m_sub_options gl_video_conf = {
         {"background-tile-color-0", OPT_COLOR(background_tile_color[0])},
         {"background-tile-color-1", OPT_COLOR(background_tile_color[1])},
         {"background-tile-size", OPT_INT(background_tile_size), M_RANGE(1, 4096)},
-        {"interpolation", OPT_BOOL(interpolation)},
+        {"interpolation", OPT_CHOICE(interpolation,
+            {"no", INTERPOLATION_NO},
+            {"yes", INTERPOLATION_YES},
+            {"motion", INTERPOLATION_MOTION})},
         {"interpolation-threshold", OPT_FLOAT(interpolation_threshold)},
         {"blend-subtitles", OPT_CHOICE(blend_subs,
             {"no", BLEND_SUBS_NO},
@@ -4166,7 +4169,7 @@ static void check_gl_features(struct gl_video *p)
                 // p->opts is a copy => we can just mess with it.
                 p->opts.scaler[n].kernel.function = SCALER_BILINEAR;
                 if (n == SCALER_TSCALE)
-                    p->opts.interpolation = false;
+                    p->opts.interpolation = INTERPOLATION_NO;
             }
         }
     }
