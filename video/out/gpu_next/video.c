@@ -1111,7 +1111,7 @@ static void info_callback(void *priv, const struct pl_render_info *info)
     switch (info->stage) {
     case PL_RENDER_STAGE_FRAME: frame = &p->perf_fresh; break;
     case PL_RENDER_STAGE_BLEND: frame = &p->perf_redraw; break;
-    default: abort();
+    default: return;
     }
 
     frame->count = info->index + 1;
