@@ -1,2 +1,3 @@
 add `vo-passes/motion`
 add `motion` choice to `--interpolation`
+add `--motion-algo`, `--motion-visualize`, `--motion-strength` and `--motion-trace-steps` options
