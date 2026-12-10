@@ -426,17 +426,10 @@ static void handle_new_frame(struct MPContext *mpctx)
                     mpctx->video_pts, pts);
             frame_time = 0;
         } else {
-            // The timestamps of the file are rounded, and frames of one rate
-            // come 42, 42 and 41 ms apart. The frame is paced by the time of
-            // the frame before plus its un-rounded duration, as long as its
-            // own timestamp agrees. It moves a 64th of the way to the
-            // timestamp, which holds it there when the duration is a little
-            // off. The pts itself stays what the file says, seeks, frame
-            // steps and subtitles go by it.
-            double duration = mpctx->past_frames[0].approx_duration;
-            double unrounded = mpctx->video_pts_unrounded + duration;
-            if (duration > 0 && fabs(pts - unrounded) < MP_PTS_ROUNDING_TOLERANCE)
-                mpctx->next_pts_unrounded = unrounded + (pts - unrounded) / 64;
+            // The frame is paced by its un-rounded time. The pts itself stays
+            // what the file says, seeks, frame steps and subtitles go by it.
+            mp_pts_unround(mpctx->video_pts_unrounded, mpctx->past_frames[0].approx_duration,
+                           &mpctx->next_pts_unrounded);
             frame_time = mpctx->next_pts_unrounded - mpctx->video_pts_unrounded;
         }
     }
