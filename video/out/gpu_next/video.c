@@ -2811,6 +2811,10 @@ static void update_render_options(struct mppl_video *p)
         opts->interpolation == INTERPOLATION_MOTION ? &pars->frame_interp_params : NULL;
     pars->frame_interp_params = p->next_opts->frame_interp_params;
     pars->frame_interp_params.algo = p->next_opts->frame_interp_algo;
+    // Reset frame interpolation errors before applying new settings.
+    pl_renderer_reset_errors(p->rr, &(struct pl_render_errors){
+        .errors = PL_RENDER_ERR_FRAME_INTERPOLATION,
+    });
 #endif
 
     // Request as many frames as required from the decoder, depending on the
