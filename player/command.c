@@ -3114,6 +3114,10 @@ static int mp_property_vo_passes(void *ctx, struct m_property *prop,
         char *res = NULL;
         res = talloc_asprintf_append(res, "fresh:\n");
         res = asprint_perf(res, &data->fresh);
+        if (data->motion.count) {
+            res = talloc_asprintf_append(res, "\nmotion:\n");
+            res = asprint_perf(res, &data->motion);
+        }
         res = talloc_asprintf_append(res, "\nredraw:\n");
         res = asprint_perf(res, &data->redraw);
         *(char **)arg = res;
@@ -3127,6 +3131,10 @@ static int mp_property_vo_passes(void *ctx, struct m_property *prop,
         struct mpv_node *redraw = node_map_add(&node, "redraw", MPV_FORMAT_NODE_ARRAY);
         get_frame_perf(fresh, &data->fresh);
         get_frame_perf(redraw, &data->redraw);
+        if (data->motion.count) {
+            struct mpv_node *motion = node_map_add(&node, "motion", MPV_FORMAT_NODE_ARRAY);
+            get_frame_perf(motion, &data->motion);
+        }
         *(struct mpv_node *)arg = node;
         break;
     }
