@@ -6340,6 +6340,39 @@ them.
     objects and costs performance. ``0`` disables it, odd numbers are
     recommended.
 
+``--motion-block-size-coarse=<2..64>``
+    Side length in pixels of the blocks that the motion search of
+    ``--interpolation=motion`` works on (default: 8). Has to be even. Smaller
+    blocks follow finer detail and are slower.
+
+``--motion-block-size-fine=<1..64>``
+    Side length in pixels of the squares that the motion vectors are refined
+    to after the search (default: 1). The size that is used may be coarser,
+    and is never above ``--motion-block-size-coarse``.
+
+``--motion-pyramid-levels=<auto|1..16>``
+    Number of resolutions the motion is searched at, each half the size of
+    the one before, starting with the full one (default: auto). ``auto``
+    derives it from the size of the video and ``--motion-block-size-coarse``.
+
+``--motion-search-radius-coarse=<0..32>``, ``--motion-search-radius-fine=<0..32>``
+    Search radius of the motion search in pixels, at the smallest resolution
+    (default: 4) and at all the others (default: 1). With a single resolution
+    only the fine radius is used.
+
+``--motion-inpaint-threshold=<0..1>``
+    Motion vectors whose quality is below this value are blended with those of
+    higher quality around them (default: 0.35). ``0`` disables this.
+
+``--motion-scale=<0.5..1>``
+    Scale of the resolution the motion is estimated at (default: 1). Lower
+    values are faster and less accurate.
+
+``--motion-quality-radius=<0..1>``
+    Radius over which the quality of the motion estimation is averaged, as a
+    fraction of the video height (default: 0.0625). ``0`` disables the
+    averaging, ``1`` reduces it to a single quality for the whole picture.
+
 ``--opengl-pbo``
     Enable use of PBOs. On some drivers this can be faster, especially if the
     source video size is huge (e.g. so called "4K" video). On other drivers it
