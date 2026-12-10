@@ -177,7 +177,7 @@ struct mp_frame_perf {
 };
 
 struct voctrl_performance_data {
-    struct mp_frame_perf fresh, redraw;
+    struct mp_frame_perf fresh, redraw, motion;
 };
 
 struct voctrl_screenshot {

@@ -167,6 +167,7 @@ struct mppl_video {
     // Performance data of last frame
     struct frame_info perf_fresh;
     struct frame_info perf_redraw;
+    struct frame_info perf_motion;
 
     struct mp_image_params image_params;
 
@@ -1111,8 +1112,15 @@ static void info_callback(void *priv, const struct pl_render_info *info)
     switch (info->stage) {
     case PL_RENDER_STAGE_FRAME: frame = &p->perf_fresh; break;
     case PL_RENDER_STAGE_BLEND: frame = &p->perf_redraw; break;
+#if PL_API_VER >= 391
+    case PL_RENDER_STAGE_MOTION: frame = &p->perf_motion; break;
+#endif
     default: return;
     }
+
+    // The motion estimation of a frame runs after its own passes.
+    if (frame == &p->perf_fresh && !info->index)
+        p->perf_motion.count = 0;
 
     frame->count = info->index + 1;
     pl_dispatch_info_move(&frame->info[info->index], info->pass);
@@ -2164,6 +2172,7 @@ void mppl_video_perfdata(struct mppl_video *p, struct voctrl_performance_data *p
 {
     copy_frame_info_to_mp(&p->perf_fresh, &perf->fresh, &p->hwdec.perf, &p->sw_upload_perf);
     copy_frame_info_to_mp(&p->perf_redraw, &perf->redraw, NULL, NULL);
+    copy_frame_info_to_mp(&p->perf_motion, &perf->motion, NULL, NULL);
 }
 
 void mppl_video_load_hwdecs(struct mppl_video *p, struct mp_hwdec_devices *devs,
@@ -2396,6 +2405,7 @@ void mppl_video_uninit(struct mppl_video *p)
     for (int i = 0; i < VO_PASS_PERF_MAX; ++i) {
         pl_shader_info_deref(&p->perf_fresh.info[i].shader);
         pl_shader_info_deref(&p->perf_redraw.info[i].shader);
+        pl_shader_info_deref(&p->perf_motion.info[i].shader);
     }
 
     pl_options_free(&p->pars);
