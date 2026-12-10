@@ -191,6 +191,10 @@ struct gl_next_opts {
     float background_blur_radius;
     float corner_rounding;
     bool inter_preserve;
+#if PL_API_VER >= 414
+    int frame_interp_algo;
+    struct pl_frame_interp_params frame_interp_params;
+#endif
     struct user_lut lut;
     struct user_lut image_lut;
     struct user_lut target_lut;
@@ -235,6 +239,17 @@ const struct m_sub_options gl_next_conf = {
         {"background-blur-radius", OPT_FLOAT(background_blur_radius)},
         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
+#if PL_API_VER >= 414
+        {"motion-interpolation-algo", OPT_CHOICE(frame_interp_algo,
+            {"gather",        PL_FRAME_INTERP_GATHER},
+            {"global-motion", PL_FRAME_INTERP_GLOBAL_MOTION},
+            {"visualize",     PL_FRAME_INTERP_VISUALIZE},
+            {"quality",       PL_FRAME_INTERP_QUALITY})},
+        {"motion-interpolation-strength", OPT_FLOAT(frame_interp_params.strength),
+            M_RANGE(-1, 1)},
+        {"motion-interpolation-trace-steps", OPT_INT(frame_interp_params.trace_steps),
+            M_RANGE(0, 16)},
+#endif
         {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
         {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
         {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
@@ -252,6 +267,9 @@ const struct m_sub_options gl_next_conf = {
         .border_background = BACKGROUND_COLOR,
         .background_blur_radius = 16.0f,
         .inter_preserve = true,
+#if PL_API_VER >= 414
+        .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+#endif
         .image_subs_hdr_peak = 1000,
         .target_hint = -1,
         .target_hint_strict = true,
@@ -2777,6 +2795,8 @@ static void update_render_options(struct mppl_video *p)
 #if PL_API_VER >= 414
     pars->params.frame_interp_params =
         opts->interpolation == INTERPOLATION_MOTION ? &pars->frame_interp_params : NULL;
+    pars->frame_interp_params = p->next_opts->frame_interp_params;
+    pars->frame_interp_params.algo = p->next_opts->frame_interp_algo;
 #endif
 
     // Request as many frames as required from the decoder, depending on the

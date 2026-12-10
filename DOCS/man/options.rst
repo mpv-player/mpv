@@ -6306,6 +6306,33 @@ them.
     to on. (Only affects ``--vo=gpu-next``, note that ``--vo=gpu`` always
     invalidates interpolated frames)
 
+``--motion-interpolation-algo=<gather|global-motion|visualize|quality>``
+    The algorithm used by ``--interpolation=motion`` (default: gather).
+
+    gather
+        Gather every pixel from both frames along the motion vectors estimated
+        at its position.
+    global-motion
+        Shift both frames by the global motion of the picture. Only suited for
+        static pans.
+    visualize
+        Show the direction and length of the motion vectors as colors.
+    quality
+        Show where the motion vectors are of low quality, the forward ones in
+        magenta and the backward ones in cyan.
+
+``--motion-interpolation-strength=<-1..1>``
+    How readily the estimated motion is trusted (default: 0). Where the
+    quality of the estimation is too low for this value, the frames are
+    blended instead. ``1`` always interpolates along the motion, ``-1`` always
+    blends.
+
+``--motion-interpolation-trace-steps=<0..16>``
+    How many steps the ``gather`` algorithm follows the motion vectors from
+    one position to the next (default: 3). This finds fast moving small
+    objects and costs performance. ``0`` disables it, odd numbers are
+    recommended.
+
 ``--opengl-pbo``
     Enable use of PBOs. On some drivers this can be faster, especially if the
     source video size is huge (e.g. so called "4K" video). On other drivers it
