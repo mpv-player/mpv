@@ -1,3 +1,4 @@
 add `vo-passes/motion`
 add `motion` choice to `--interpolation`
 add `--motion-interpolation-algo`, `--motion-interpolation-strength` and `--motion-interpolation-trace-steps` options
+add `--motion-interpolation-block-size-coarse`, `--motion-interpolation-block-size-fine`, `--motion-interpolation-pyramid-levels`, `--motion-interpolation-search-radius-coarse`, `--motion-interpolation-search-radius-fine`, `--motion-interpolation-inpaint-threshold` and `--motion-interpolation-scale` options
