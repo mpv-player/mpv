@@ -2941,12 +2941,15 @@ fail:
 
 struct webvtt_cue_parts {
     // The first line of data.
+    // For Matroska, this is the cue settings list.
     // For WebM, this is the cue identifier.
     bstr first;
     // The second line of data.
+    // For Matroska, this is the cue identifier.
     // For WebM, this is the cue settings list.
     bstr second;
     // All subsequent lines of data, if present.
+    // For Matroska, these are the preceding comment blocks.
     // For WebM, this is the cue text.
     bstr rest;
 };
@@ -3255,6 +3258,47 @@ exit:
     return res;
 }
 
+// Returns 1 if the BlockAdditional was handled, 0 if we don't know what to do
+// with it, -1 if we failed.
+static int handle_codec_blockadditional(demuxer_t *demuxer, struct demux_packet *dp,
+                                        const char *codec_id, bstr data)
+{
+    if (!strcmp(codec_id, "S_TEXT/WEBVTT")) {
+        // https://www.matroska.org/technical/subtitles.html#storage-of-cues-in-matroska-blocks
+        struct webvtt_cue_parts parts;
+        if (!split_webvtt_cue(data, &parts)) {
+            MP_ERR(demuxer, "Invalid Matroska WebVTT cue BlockAdditional\n");
+            return -1;
+        }
+
+        if (set_webvtt_side_data(dp->avpacket, parts.second, parts.first) < 0)
+            return -1;
+
+        return 1;
+    } else {
+        return 0;
+    }
+}
+
+static void handle_blockadditional(demuxer_t *demuxer, struct demux_packet *dp,
+                                   mkv_track_t *track, struct ebml_block_more *add)
+{
+    int ret = 0;
+    int64_t id = add->n_block_add_id ? add->block_add_id : 1;
+    if (id == 1) {
+        ret = handle_codec_blockadditional(demuxer, dp, track->codec_id,
+                                           add->block_additional);
+    }
+
+    if (ret == 0) {
+        ret = demux_packet_add_blockadditional(dp, id, add->block_additional.start,
+                                               add->block_additional.len);
+    }
+
+    if (ret < 0)
+        MP_ERR(demuxer, "Failed to handle BlockAdditional\n");
+}
+
 static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
 {
     mkv_demuxer_t *mkv_d = (mkv_demuxer_t *) demuxer->priv;
@@ -3366,11 +3410,8 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
             }
             if (block_info->additions) {
                 for (int n = 0; n < block_info->additions->n_block_more; n++) {
-                    struct ebml_block_more *add =
-                        &block_info->additions->block_more[n];
-                    int64_t id = add->n_block_add_id ? add->block_add_id : 1;
-                    demux_packet_add_blockadditional(dp, id,
-                        add->block_additional.start, add->block_additional.len);
+                    handle_blockadditional(demuxer, dp, track,
+                                           &block_info->additions->block_more[n]);
                 }
             }
 
