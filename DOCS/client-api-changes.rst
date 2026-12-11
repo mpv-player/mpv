@@ -33,6 +33,11 @@ API changes
 ::
 
  --- mpv 0.43.0 ---
+ 2.8    - add MPV_RENDER_API_TYPE_VULKAN render API backend, along with
+          MPV_RENDER_PARAM_VULKAN_INIT_PARAMS, MPV_RENDER_PARAM_VULKAN_FBO,
+          MPV_RENDER_PARAM_VULKAN_DEVICE_INFO,
+          MPV_RENDER_PARAM_VULKAN_IMPORT_PARAMS, mpv_vulkan_min_api_version(),
+          mpv_vulkan_required_features() and a new render_vk.h header.
  2.7    - add MPV_RENDER_PARAM_RENDERER to select the renderer
         - use the gpu-next renderer by default
  --- mpv 0.42.0 ---
