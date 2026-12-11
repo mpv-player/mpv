@@ -987,6 +987,8 @@ void vo_queue_frame(struct vo *vo, struct vo_frame *frame)
            (!in->current_frame || in->current_frame->num_vsyncs < 1));
     in->hasframe = true;
     frame->frame_id = ++(in->current_frame_id);
+    osd_stage_frame(vo->osd, frame->current->pts,
+                    frame->num_frames > 1 ? frame->frames[1]->pts : MP_NOPTS_VALUE);
     in->frame_queued = frame;
     in->wakeup_pts = frame->display_synced
                    ? 0 : frame->pts + MPMAX(frame->duration, 0);
@@ -1176,6 +1178,8 @@ static bool render_frame(struct vo *vo)
     {
         goto done;
     }
+
+    osd_take_staged(vo->osd);
 
     frame = vo_frame_ref(in->current_frame);
     mp_assert(frame);
@@ -1612,6 +1616,8 @@ void vo_redraw(struct vo *vo)
 {
     struct vo_internal *in = vo->in;
     mp_mutex_lock(&in->lock);
+    if (!in->frame_queued)
+        osd_take_staged(vo->osd);
     if (!in->request_redraw) {
         in->request_redraw = true;
         in->want_redraw = false;
