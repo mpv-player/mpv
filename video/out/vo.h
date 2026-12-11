@@ -167,7 +167,7 @@ struct mp_pass_perf {
     uint64_t count;
 };
 
-#define VO_PASS_PERF_MAX 64
+#define VO_PASS_PERF_MAX 128
 #define VO_PASS_DESC_MAX_LEN 256
 
 struct mp_frame_perf {
@@ -177,7 +177,7 @@ struct mp_frame_perf {
 };
 
 struct voctrl_performance_data {
-    struct mp_frame_perf fresh, redraw;
+    struct mp_frame_perf fresh, redraw, motion;
 };
 
 struct voctrl_screenshot {

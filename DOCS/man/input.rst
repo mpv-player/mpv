@@ -3910,6 +3910,7 @@ Property list
     This is further subdivided into two frame types, ``vo-passes/fresh`` for
     fresh frames (which have to be uploaded, scaled, etc.) and
     ``vo-passes/redraw`` for redrawn frames (which only have to be re-painted).
+    ``vo-passes/motion`` lists the passes of the motion estimation.
     The number of passes for any given subtype can change from frame to frame,
     and should not be relied upon.
 

@@ -6251,7 +6251,7 @@ them.
     The slope of the sigmoid curve used for ``--sigmoid-upscaling``, must be a
     float between 1.0 and 20.0. Defaults to 6.5 if not specified.
 
-``--interpolation``
+``--interpolation=<no|yes|motion>``
     Reduce stuttering caused by mismatches in the video fps and display refresh
     rate (also known as judder).
 
@@ -6261,6 +6261,10 @@ them.
     This essentially attempts to interpolate the missing frames by convoluting
     the video along the temporal axis. The filter used can be controlled using
     the ``--tscale`` setting.
+
+    With ``motion``, the missing frames are interpolated along the motion
+    estimated between two video frames instead. Where that is not possible, it
+    falls back to ``yes``. (``--vo=gpu-next`` only)
 
     Enabling this at runtime may require setting ``--hwdec-extra-frames``, as
     the hardware decoder's surface pool is sized at decoder initialization.
@@ -6301,6 +6305,63 @@ them.
     the cost of slightly higher latency in response to such changes. Defaults
     to on. (Only affects ``--vo=gpu-next``, note that ``--vo=gpu`` always
     invalidates interpolated frames)
+
+``--motion-interpolation-algo=<gather|global-motion|visualize|quality>``
+    The algorithm used by ``--interpolation=motion`` (default: gather).
+
+    gather
+        Gather every pixel from both frames along the motion vectors estimated
+        at its position.
+    global-motion
+        Shift both frames by the global motion of the picture. Only suited for
+        static pans.
+    visualize
+        Show the direction and length of the motion vectors as colors.
+    quality
+        Show where the motion vectors are of low quality, the forward ones in
+        magenta and the backward ones in cyan.
+
+``--motion-interpolation-strength=<-1..1>``
+    How readily the estimated motion is trusted (default: 0). Where the
+    quality of the estimation is too low for this value, the frames are
+    blended instead. ``1`` always interpolates along the motion, ``-1`` always
+    blends.
+
+``--motion-interpolation-trace-steps=<0..16>``
+    How many steps the ``gather`` algorithm follows the motion vectors from
+    one position to the next (default: 3). This finds fast moving small
+    objects and costs performance. ``0`` disables it, odd numbers are
+    recommended.
+
+``--motion-interpolation-block-size-coarse=<2..64>``
+    Side length in pixels of the blocks that the motion search of
+    ``--interpolation=motion`` works on (default: 8). Has to be even. Smaller
+    blocks follow finer detail and are slower.
+
+``--motion-interpolation-block-size-fine=<1..64>``
+    Side length in pixels of the squares that the motion vectors are refined
+    to after the search (default: 1). The size that is used may be coarser,
+    and is never above ``--motion-interpolation-block-size-coarse``.
+
+``--motion-interpolation-pyramid-levels=<auto|1..16>``
+    Number of resolutions the motion is searched at, each half the size of
+    the one before, starting with the full one (default: auto). ``auto``
+    derives it from the size of the video and
+    ``--motion-interpolation-block-size-coarse``.
+
+``--motion-interpolation-search-radius-coarse=<0..32>``, ``--motion-interpolation-search-radius-fine=<0..32>``
+    Search radius of the motion search in pixels, at the smallest resolution
+    (default: 4) and at all the others (default: 1). With a single resolution
+    only the fine radius is used.
+
+``--motion-interpolation-inpaint-threshold=<0..1>``
+    Motion vectors of content that is less visible in the other frame than
+    this value are blended with those of more visible content around them
+    (default: 0.35). ``0`` disables this.
+
+``--motion-interpolation-scale=<0.5..1>``
+    Scale of the resolution the motion is estimated at (default: 1). Lower
+    values are faster and less accurate.
 
 ``--opengl-pbo``
     Enable use of PBOs. On some drivers this can be faster, especially if the

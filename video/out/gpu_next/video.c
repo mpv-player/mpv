@@ -169,6 +169,7 @@ struct mppl_video {
     // Performance data of last frame
     struct frame_info perf_fresh;
     struct frame_info perf_redraw;
+    struct frame_info perf_motion;
 
     struct mp_image_params image_params;
 
@@ -192,6 +193,10 @@ struct gl_next_opts {
     float background_blur_radius;
     float corner_rounding;
     bool inter_preserve;
+#if PL_API_VER >= 414
+    int frame_interp_algo;
+    struct pl_frame_interp_params frame_interp_params;
+#endif
     struct user_lut lut;
     struct user_lut image_lut;
     struct user_lut target_lut;
@@ -236,6 +241,31 @@ const struct m_sub_options gl_next_conf = {
         {"background-blur-radius", OPT_FLOAT(background_blur_radius)},
         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
+#if PL_API_VER >= 414
+        {"motion-interpolation-algo", OPT_CHOICE(frame_interp_algo,
+            {"gather",        PL_FRAME_INTERP_GATHER},
+            {"global-motion", PL_FRAME_INTERP_GLOBAL_MOTION},
+            {"visualize",     PL_FRAME_INTERP_VISUALIZE},
+            {"quality",       PL_FRAME_INTERP_QUALITY})},
+        {"motion-interpolation-strength", OPT_FLOAT(frame_interp_params.strength),
+            M_RANGE(-1, 1)},
+        {"motion-interpolation-trace-steps", OPT_INT(frame_interp_params.trace_steps),
+            M_RANGE(0, 16)},
+        {"motion-interpolation-block-size-coarse",
+            OPT_INT(frame_interp_params.motion.block_size_coarse), M_RANGE(2, 64)},
+        {"motion-interpolation-block-size-fine",
+            OPT_INT(frame_interp_params.motion.block_size_fine), M_RANGE(1, 64)},
+        {"motion-interpolation-pyramid-levels",
+            OPT_CHOICE(frame_interp_params.motion.pyramid_levels, {"auto", 0}), M_RANGE(1, 16)},
+        {"motion-interpolation-search-radius-coarse",
+            OPT_INT(frame_interp_params.motion.search_radius_coarse), M_RANGE(0, 32)},
+        {"motion-interpolation-search-radius-fine",
+            OPT_INT(frame_interp_params.motion.search_radius_fine), M_RANGE(0, 32)},
+        {"motion-interpolation-inpaint-threshold",
+            OPT_FLOAT(frame_interp_params.motion.inpaint_threshold), M_RANGE(0, 1)},
+        {"motion-interpolation-scale",
+            OPT_FLOAT(frame_interp_params.motion.scale), M_RANGE(0.5, 1)},
+#endif
         {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
         {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
         {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
@@ -253,6 +283,9 @@ const struct m_sub_options gl_next_conf = {
         .border_background = BACKGROUND_COLOR,
         .background_blur_radius = 16.0f,
         .inter_preserve = true,
+#if PL_API_VER >= 414
+        .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+#endif
         .image_subs_hdr_peak = 1000,
         .target_hint = -1,
         .target_hint_strict = true,
@@ -1114,8 +1147,15 @@ static void info_callback(void *priv, const struct pl_render_info *info)
     switch (info->stage) {
     case PL_RENDER_STAGE_FRAME: frame = &p->perf_fresh; break;
     case PL_RENDER_STAGE_BLEND: frame = &p->perf_redraw; break;
-    default: abort();
+#if PL_API_VER >= 391
+    case PL_RENDER_STAGE_MOTION: frame = &p->perf_motion; break;
+#endif
+    default: return;
     }
+
+    // The motion estimation of a frame runs after its own passes.
+    if (frame == &p->perf_fresh && !info->index)
+        p->perf_motion.count = 0;
 
     frame->count = info->index + 1;
     pl_dispatch_info_move(&frame->info[info->index], info->pass);
@@ -1307,6 +1347,10 @@ static struct frame_params get_frame_params(struct mppl_video *p, struct vo_fram
     params.preserve_mixing_cache = p->next_opts->inter_preserve && !frame->still;
     if (frame->still || p->paused)
         params.frame_mixer = NULL;
+#if PL_API_VER >= 414
+    if (!can_interpolate)
+        params.frame_interp_params = NULL;
+#endif
 
     if (frame->current && frame->current->params.vflip) {
         pl_matrix2x2 m = { .m = {{1, 0}, {0, -1}}, };
@@ -2187,6 +2231,7 @@ void mppl_video_perfdata(struct mppl_video *p, struct voctrl_performance_data *p
 {
     copy_frame_info_to_mp(&p->perf_fresh, &perf->fresh, &p->hwdec.perf, &p->sw_upload_perf);
     copy_frame_info_to_mp(&p->perf_redraw, &perf->redraw, NULL, NULL);
+    copy_frame_info_to_mp(&p->perf_motion, &perf->motion, NULL, NULL);
 }
 
 void mppl_video_load_hwdecs(struct mppl_video *p, struct mp_hwdec_devices *devs,
@@ -2419,6 +2464,7 @@ void mppl_video_uninit(struct mppl_video *p)
     for (int i = 0; i < VO_PASS_PERF_MAX; ++i) {
         pl_shader_info_deref(&p->perf_fresh.info[i].shader);
         pl_shader_info_deref(&p->perf_redraw.info[i].shader);
+        pl_shader_info_deref(&p->perf_motion.info[i].shader);
     }
 
     pl_options_free(&p->pars);
@@ -2783,6 +2829,16 @@ static void update_render_options(struct mppl_video *p)
     pars->params.downscaler = map_scaler(p, SCALER_DSCALE);
     pars->params.plane_upscaler = map_scaler(p, SCALER_CSCALE);
     pars->params.frame_mixer = opts->interpolation ? map_scaler(p, SCALER_TSCALE) : NULL;
+#if PL_API_VER >= 414
+    pars->params.frame_interp_params =
+        opts->interpolation == INTERPOLATION_MOTION ? &pars->frame_interp_params : NULL;
+    pars->frame_interp_params = p->next_opts->frame_interp_params;
+    pars->frame_interp_params.algo = p->next_opts->frame_interp_algo;
+    // Reset frame interpolation errors before applying new settings.
+    pl_renderer_reset_errors(p->rr, &(struct pl_render_errors){
+        .errors = PL_RENDER_ERR_FRAME_INTERPOLATION,
+    });
+#endif
 
     // Request as many frames as required from the decoder, depending on the
     // speed VPS/FPS ratio libplacebo may need more frames. Request frames up to
