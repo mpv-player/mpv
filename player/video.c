@@ -1344,8 +1344,11 @@ void write_video(struct MPContext *mpctx)
 
     schedule_frame(mpctx, frame);
 
+    handle_playback_time(mpctx);
+    osd_frame_begin(mpctx->osd, mpctx->video_pts);
     mpctx->osd_force_update = true;
     update_osd_msg(mpctx);
+    osd_frame_end(mpctx->osd);
 
     vo_queue_frame(vo, frame);
 
