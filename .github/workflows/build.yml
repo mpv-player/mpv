@@ -397,9 +397,11 @@ jobs:
         run: |
           if [[ -n "${{ matrix.homebrew }}" ]]; then
             export HOMEBREW_NO_AUTO_UPDATE=1
-            cd "$(brew --repo homebrew/core)"
-            git fetch --depth=1 origin ${{ matrix.homebrew }}
-            git checkout --force ${{ matrix.homebrew }}
+            export HOMEBREW_NO_INSTALL_FROM_API=1
+            CORE_REPO="$(brew --repo homebrew/core)"
+            git clone --depth=1 --no-checkout --filter=blob:none https://github.com/Homebrew/homebrew-core.git "$CORE_REPO"
+            git -C "$CORE_REPO" fetch --depth=1 origin ${{ matrix.homebrew }}
+            git -C "$CORE_REPO" checkout --force ${{ matrix.homebrew }}
           else
             brew update
           fi
