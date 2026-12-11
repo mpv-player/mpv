@@ -27,6 +27,7 @@ class View: NSView, CALayerDelegate {
 
     override var isFlipped: Bool { return true }
     override var acceptsFirstResponder: Bool { return true }
+    override var mouseDownCanMoveWindow: Bool { return true }
 
     override var isOpaque: Bool {
         if let metalLayer = layer as? CAMetalLayer {
