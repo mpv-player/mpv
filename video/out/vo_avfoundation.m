@@ -107,6 +107,10 @@ static int reconfig(struct vo *vo, struct mp_image_params *params)
     struct priv *p = vo->priv;
 #if HAVE_VIDEOTOOLBOX_PL
     clear_pq_cache(p);
+    if (p->pq_active) {
+        [p->common reset];
+        p->pq_active = false;
+    }
     p->pq_failed = false;
 #endif
     return [p->common config:vo] ? 0 : -1;
@@ -284,8 +288,12 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
     }
 #endif
     if (!image) {
-        CVReturn result = CVPixelBufferCreateWithIOSurface(NULL,
-            CVPixelBufferGetIOSurface(source), NULL, &image);
+        IOSurfaceRef surface = CVPixelBufferGetIOSurface(source);
+        if (!surface) {
+            MP_ERR(vo, "VideoToolbox frame has no IOSurface\n");
+            return false;
+        }
+        CVReturn result = CVPixelBufferCreateWithIOSurface(NULL, surface, NULL, &image);
         if (result != kCVReturnSuccess) {
             MP_ERR(vo, "Could not wrap VideoToolbox frame: %d\n", result);
             return false;
@@ -356,6 +364,8 @@ static int control(struct vo *vo, uint32_t request, void *data)
     int ret = [p->common control:vo events:&events request:request data:data];
     if (events & VO_EVENT_RESIZE)
         [p->common resize:vo];
+    if (events & VO_EVENT_EXPOSE)
+        vo->want_redraw = true;
     vo_event(vo, events);
     return ret;
 }
