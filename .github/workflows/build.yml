@@ -360,7 +360,7 @@ jobs:
             target-os: "macos-26-arm"
           - os: "macos-26-intel"
             target-os: "macos-26-intel"
-            homebrew: "d2c61af67cd857f003d0293cf1d26b59351a85f7"
+            homebrew: "c61691019dd137cdf413c17de3f10217a61608a9"
           - os: "xcode-27"
             target-os: "macos-27-arm"
             xcode: "Xcode_27.2"
