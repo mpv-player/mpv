@@ -1,0 +1,1 @@
+remove deprecated title bar materials dark, light, mediumLight and ultraDark

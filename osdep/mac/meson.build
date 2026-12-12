@@ -17,6 +17,9 @@ if swift_ver.version_compare('>=6.0')
     swift_flags += ['-swift-version', '5']
 endif
 
+# silence OpenGL deprecations as long as we still support cocoa-cb
+swift_flags += ['-Xcc', '-DGL_SILENCE_DEPRECATION']
+
 if get_option('debug')
     swift_flags += '-g'
 endif
