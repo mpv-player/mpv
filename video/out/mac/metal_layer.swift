@@ -41,7 +41,7 @@ class MetalLayer: CAMetalLayer {
 
     override var pixelFormat: MTLPixelFormat {
         didSet {
-            if pixelFormat != oldValue { logState(property: "pixel format") }
+            if pixelFormat != oldValue { updated(property: "pixel format") }
         }
     }
 
@@ -49,26 +49,26 @@ class MetalLayer: CAMetalLayer {
     var previousColorspace: CGColorSpace?
     override var colorspace: CGColorSpace? {
         didSet {
-            if colorspace != previousColorspace { logState(property: "colorspace") }
+            if colorspace != previousColorspace { updated(property: "colorspace", flush: true) }
             previousColorspace = colorspace
         }
     }
 
     override var edrMetadata: CAEDRMetadata? {
         didSet {
-            if edrMetadata != oldValue { logState(property: "HDR metadata") }
+            if edrMetadata != oldValue { updated(property: "HDR metadata", flush: true) }
         }
     }
 
     override var wantsExtendedDynamicRangeContent: Bool {
         didSet {
-            if wantsExtendedDynamicRangeContent != oldValue { logState(property: "HDR") }
+            if wantsExtendedDynamicRangeContent != oldValue { updated(property: "HDR", flush: true) }
         }
     }
 
     override var displaySyncEnabled: Bool {
         didSet {
-            if displaySyncEnabled != oldValue { logState(property: "display sync") }
+            if displaySyncEnabled != oldValue { updated(property: "display sync") }
         }
     }
 
@@ -82,7 +82,7 @@ class MetalLayer: CAMetalLayer {
             if isOpaque == wantsAlpha || opaqueForced {
                 super.isOpaque = !wantsAlpha
                 backgroundColor = (wantsAlpha ? NSColor.clear : NSColor.black).cgColor
-                logState(property: "opaque")
+                updated(property: "opaque")
             }
         }
     }
@@ -109,7 +109,7 @@ class MetalLayer: CAMetalLayer {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func logState(property: String) {
+    private func updated(property: String, flush: Bool = false) {
         let dtdPossible = isOpaque && dtdPixelFormats.contains(pixelFormat)
 
         log.verbose("""
@@ -119,5 +119,9 @@ class MetalLayer: CAMetalLayer {
         HDR: \(wantsExtendedDynamicRangeContent ? "active" : "inactive") - Metadata: \(edrMetadata?.description ?? "nil")
         Direct-to-Display: \(dtdPossible ? "possible" : "inactive") - Display Sync: \(displaySyncEnabled ? "active" : "inactive")
         """)
+
+        // rendering is done on a dedicated vo thread without a cocoa run loop and
+        // no implicit transactions, explicitly flush on needed property changes
+        if flush && !Thread.isMainThread { CATransaction.flush() }
     }
 }
