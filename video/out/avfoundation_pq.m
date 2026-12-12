@@ -9,6 +9,7 @@
 #include <libplacebo/renderer.h>
 #include <libplacebo/vulkan.h>
 #include <libplacebo/utils/libav.h>
+#include "config.h"
 #include "avfoundation_pq.h"
 
 struct avfoundation_pq {
@@ -113,6 +114,16 @@ static pl_tex import_plane(struct avfoundation_pq *p, CVPixelBufferRef buffer,
     ));
 }
 
+CFTypeRef avfoundation_copy_attachment(CVBufferRef buffer, CFStringRef key)
+{
+#if HAVE_MACOS_12_FEATURES
+    if (@available(macOS 12.0, *))
+        return CVBufferCopyAttachment(buffer, key, NULL);
+#endif
+    CFTypeRef value = CVBufferGetAttachment(buffer, key, NULL);
+    return value ? CFRetain(value) : NULL;
+}
+
 static void tag_output(CVPixelBufferRef source, CVPixelBufferRef output)
 {
     // A pooled buffer must not keep attachments from a previous frame.
@@ -122,7 +133,7 @@ static void tag_output(CVPixelBufferRef source, CVPixelBufferRef output)
     CFStringRef spatial[] = {kCVImageBufferPixelAspectRatioKey,
                             kCVImageBufferCleanApertureKey};
     for (int i = 0; i < sizeof(spatial) / sizeof(spatial[0]); i++) {
-        CFTypeRef value = CVBufferCopyAttachment(source, spatial[i], NULL);
+        CFTypeRef value = avfoundation_copy_attachment(source, spatial[i]);
         if (value) {
             CVBufferSetAttachment(output, spatial[i], value, kCVAttachmentMode_ShouldPropagate);
             CFRelease(value);
@@ -138,12 +149,16 @@ static void tag_output(CVPixelBufferRef source, CVPixelBufferRef output)
         kCVImageBufferChromaLocation_Left, kCVAttachmentMode_ShouldPropagate);
     CVBufferSetAttachment(output, kCVImageBufferChromaLocationBottomFieldKey,
         kCVImageBufferChromaLocation_Left, kCVAttachmentMode_ShouldPropagate);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ);
-    if (space) {
-        CVBufferSetAttachment(output, kCVImageBufferCGColorSpaceKey, space,
-                              kCVAttachmentMode_ShouldPropagate);
-        CGColorSpaceRelease(space);
+#if HAVE_MACOS_11_FEATURES
+    if (@available(macOS 11.0, *)) {
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ);
+        if (space) {
+            CVBufferSetAttachment(output, kCVImageBufferCGColorSpaceKey, space,
+                                  kCVAttachmentMode_ShouldPropagate);
+            CGColorSpaceRelease(space);
+        }
     }
+#endif
 }
 
 CVPixelBufferRef avfoundation_pq_render(struct avfoundation_pq *p,

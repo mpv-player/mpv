@@ -196,7 +196,7 @@ static CVPixelBufferRef reconstruct_pq(struct vo *vo, struct mp_image *mpi,
     }
     // The installed decoder only establishes this native Dolby hand-off for
     // HEVC P5. Missing/unsupported native attachment contracts fail closed.
-    CFTypeRef rpu = CVBufferCopyAttachment(source, CFSTR("DolbyVisionRPUData"), NULL);
+    CFTypeRef rpu = avfoundation_copy_attachment(source, CFSTR("DolbyVisionRPUData"));
     bool native_p5 = rpu && CFGetTypeID(rpu) == CFDataGetTypeID();
     if (rpu) CFRelease(rpu);
     if (!native_p5) {

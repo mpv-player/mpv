@@ -7,6 +7,9 @@
 #include <libplacebo/colorspace.h>
 #include <libplacebo/log.h>
 
+CFTypeRef avfoundation_copy_attachment(CVBufferRef buffer, CFStringRef key)
+    CF_RETURNS_RETAINED;
+
 struct avfoundation_pq;
 struct avfoundation_pq *avfoundation_pq_create(pl_log log);
 void avfoundation_pq_destroy(struct avfoundation_pq **context);
