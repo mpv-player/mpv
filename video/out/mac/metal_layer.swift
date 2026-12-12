@@ -22,6 +22,12 @@ class MetalLayer: CAMetalLayer {
     unowned var common: MacCommon
     var log: LogHelper { return common.log }
 
+    let dtdPixelFormats: [MTLPixelFormat] = [
+        .bgra8Unorm,
+        .rgba16Float,
+        .bgr10a2Unorm
+    ]
+
     // workaround for a MoltenVK workaround that sets the drawableSize to 1x1 to forcefully complete
     // the presentation, this causes flicker and the drawableSize possibly staying at 1x1
     override var drawableSize: CGSize {
@@ -104,11 +110,6 @@ class MetalLayer: CAMetalLayer {
     }
 
     func logState(property: String) {
-        let dtdPixelFormats: [MTLPixelFormat] = [
-            .bgra8Unorm,
-            .rgba16Float,
-            .bgr10a2Unorm
-        ]
         let dtdPossible = isOpaque && dtdPixelFormats.contains(pixelFormat)
 
         log.verbose("""
