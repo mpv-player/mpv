@@ -18,6 +18,7 @@
 #include <mpv/client.h>
 
 #include "common/msg.h"
+#include "input/dnd.h"
 #include "input/input.h"
 #include "misc/json.h"
 #include "misc/node.h"
@@ -413,4 +414,35 @@ char *mp_ipc_consume_next_command(struct mpv_handle *client, void *ctx, bstr *bu
     talloc_steal(ctx, reply_msg);
     talloc_free(tmp);
     return reply_msg;
+}
+
+void mp_ipc_load_instance_files(struct mpv_handle *client, bstr msg)
+{
+    struct mp_log *log = mp_client_get_log(client);
+    void *tmp = talloc_new(NULL);
+    char *src = bstrto0(tmp, msg);
+
+    struct mpv_node node;
+    if (json_parse(tmp, &node, &src, MAX_JSON_DEPTH) < 0 ||
+        node.format != MPV_FORMAT_NODE_MAP)
+        goto error;
+
+    struct mpv_node *action = node_map_get(&node, "action");
+    struct mpv_node *files = node_map_get(&node, "files");
+    if (!action || action->format != MPV_FORMAT_STRING ||
+        !files || files->format != MPV_FORMAT_NODE_ARRAY)
+        goto error;
+
+    if (strcmp(action->u.string, "replace") &&
+        strcmp(action->u.string, "append") &&
+        strcmp(action->u.string, "insert-next"))
+        goto error;
+
+    mp_load_files(client, files, action->u.string);
+    talloc_free(tmp);
+    return;
+
+error:
+    mp_err(log, "Invalid message received from another instance.\n");
+    talloc_free(tmp);
 }

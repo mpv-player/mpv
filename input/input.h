@@ -273,6 +273,15 @@ bool mp_ipc_start_anon_client(struct mp_ipc_ctx *ctx, struct mpv_handle *h,
                               int out_fd[2]);
 void mp_uninit_ipc(struct mp_ipc_ctx *ctx);
 
+// For --instance-name: if another instance with the given name is running as
+// the same user, send it msg unless it is NULL, set *forwarded to whether it
+// was sent, and return NULL. Otherwise, listen for messages from instances
+// started later, and return a context to be freed with mp_uninit_ipc().
+// msg is a JSON object as handled by mp_ipc_load_instance_files().
+struct mp_ipc_ctx *mp_init_instance(struct mp_client_api *client_api,
+                                    struct mpv_global *global, const char *name,
+                                    const char *msg, bool *forwarded);
+
 // Serialize the given mpv_event structure to JSON. Returns an allocated string.
 struct mpv_event;
 char *mp_json_encode_event(struct mpv_event *event);
@@ -281,5 +290,9 @@ char *mp_json_encode_event(struct mpv_event *event);
 // command, execute it and return the result (if any) as an allocated string.
 struct mpv_handle;
 char *mp_ipc_consume_next_command(struct mpv_handle *client, void *ctx, bstr *buf);
+
+// Load the files in msg received from another instance, which is a JSON object
+// of the form {"action": "<replace|append|insert-next>", "files": [...]}.
+void mp_ipc_load_instance_files(struct mpv_handle *client, bstr msg);
 
 #endif /* MPLAYER_INPUT_H */
