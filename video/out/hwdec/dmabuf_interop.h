@@ -24,6 +24,9 @@
 struct dmabuf_interop {
     bool use_modifiers;
     bool composed_layers;
+    // The interop can unpack DRM_FORMAT_NV15 (packed 10-bit 4:2:0, as
+    // produced by the Rockchip rkvdec) into P010 textures.
+    bool nv15_unpack;
 
     bool (*interop_init)(struct ra_hwdec_mapper *mapper,
                          const struct ra_imgfmt_desc *desc);
@@ -42,6 +45,8 @@ struct dmabuf_interop_priv {
 
     AVDRMFrameDescriptor desc;
     bool surface_acquired;
+    // Frames are NV15 and get unpacked to the P010 textures in tex[].
+    bool nv15;
 
     void *interop_mapper_priv;
 };
