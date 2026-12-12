@@ -344,6 +344,12 @@ class Common: NSObject {
             queue: .main,
             using: { [weak self] (_) in self?.appDidResignActive() }
         ))
+        appNotificationObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main,
+            using: { [weak self] (_) in self?.displayDidChangeScreenParameters() }
+        ))
     }
 
     func removeAppNotifications() {
@@ -358,6 +364,8 @@ class Common: NSObject {
     func appDidResignActive() {
         flagEvents(VO_EVENT_FOCUS)
     }
+
+    func displayDidChangeScreenParameters() {}
 
     func setAppIcon() {
         if !AppHub.shared.isBundle {
