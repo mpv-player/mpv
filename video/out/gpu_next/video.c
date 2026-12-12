@@ -2591,6 +2591,31 @@ static const struct pl_hook *load_hook(struct mppl_video *p, const char *path)
     return hook;
 }
 
+// Destroy cached hooks whose shader is no longer in the list, so that removing
+// a shader and adding it again reads the file again (also after it failed to
+// parse), and so that the cache does not grow without bound. Must run after the
+// renderer's hook list was rebuilt from the current list.
+static void evict_unused_hooks(struct mppl_video *p, char **shaders)
+{
+    int kept = 0;
+    for (int i = 0; i < p->num_user_hooks; i++) {
+        bool used = false;
+        for (int n = 0; shaders && shaders[n]; n++) {
+            if (strcmp(p->user_hooks[i].path, shaders[n]) == 0) {
+                used = true;
+                break;
+            }
+        }
+        if (used) {
+            p->user_hooks[kept++] = p->user_hooks[i];
+        } else {
+            pl_mpv_user_shader_destroy(&p->user_hooks[i].hook);
+            talloc_free(p->user_hooks[i].path);
+        }
+    }
+    p->num_user_hooks = kept;
+}
+
 static void update_icc_opts(struct mppl_video *p, const struct mp_icc_opts *opts)
 {
     if (!opts)
@@ -2890,6 +2915,7 @@ static void update_render_options(struct mppl_video *p)
     }
 
     pars->params.hooks = p->hooks;
+    evict_unused_hooks(p, opts->user_shaders);
 
     MP_DBG(p, "Render options updated, flushing renderer cache.\n");
     p->flush_cache = p->paused || !p->next_opts->inter_preserve;

@@ -6653,6 +6653,10 @@ them.
     and overwrites the internal list with it. The latter is a path list option
     (see `List Options`_ for details).
 
+    A shader file is read when it is added to the list. A file that stays in
+    the list is not read again; to load an edited file, remove it from the
+    list and add it again.
+
     .. warning::
 
         The syntax is not stable yet and may change any time.
