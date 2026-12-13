@@ -73,9 +73,6 @@ class TitleBar: NSVisualEffectView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // catch these events so they are not propagated to the underlying view
-    override func mouseDown(with event: NSEvent) { }
-
     override func mouseUp(with event: NSEvent) {
         if event.clickCount > 1 {
             let def = UserDefaults.standard
