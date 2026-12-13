@@ -233,6 +233,8 @@ struct vo_frame {
     // If > 0, realtime when frame should be shown, in mp_time_ns() units.
     // If 0, present immediately.
     int64_t pts;
+    // If > 0, realtime of the vsync the frame is due on, in mp_time_ns() units.
+    int64_t due;
     // Approximate frame duration, in ns.
     double duration;
     // Realtime of estimated distance between 2 vsync events.

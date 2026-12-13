@@ -1257,6 +1257,7 @@ static bool render_frame(struct vo *vo)
         target += shift;
         due_taken = false;
     }
+    frame->due = in->refresh_kind == VO_REFRESH_FIXED ? due : 0;
     // "normal" strict drop threshold, or the frame cannot be displayed in
     // time because of the frames before it.
     bool lost = end_time < now || due_taken;
