@@ -89,6 +89,18 @@ static void submit_frame(struct vo *vo)
         MP_ERR(vo, "Failed presenting frame!\n");
 }
 
+static bool submit_ahead(struct vo *vo, struct vo_frame *frame)
+{
+#if PL_API_VER >= 419
+    struct priv *p = vo->priv;
+    struct pl_swapchain_timing timing;
+    return vo->opts->swapchain_target_time == 2 && frame->due > 0 &&
+           pl_swapchain_get_timing(p->sw, &timing) && timing.can_target;
+#else
+    return false;
+#endif
+}
+
 static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 {
     struct priv *p = vo->priv;
@@ -110,6 +122,8 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
         external_params = set_colorspace_hint(p, NULL);
     }
 
+    // Check if the frame can be submitted ahead of time based on swapchain timing
+    bool ahead = submit_ahead(vo, frame);
     struct pl_swapchain_frame swframe;
     bool should_draw = sw->fns->start_frame(sw, NULL); // for wayland logic
     if (!should_draw || !pl_swapchain_start_frame(p->sw, &swframe)) {
@@ -127,6 +141,8 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
                                       &target_params);
     p->frame_pending = true;
     p->frame_due = frame->due;
+    if (ahead)
+        submit_frame(vo);
     if (!ok)
         return VO_TRUE;
 

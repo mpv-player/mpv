@@ -255,7 +255,8 @@ static const m_option_t mp_vo_opt_list[] = {
     {"d3d11-composition-size", OPT_SIZE_BOX(d3d11_composition_size)},
 #endif
     {"swapchain-depth", OPT_INT(swapchain_depth), M_RANGE(1, VO_MAX_SWAPCHAIN_DEPTH)},
-    {"swapchain-target-time", OPT_CHOICE(swapchain_target_time, {"no", 0}, {"yes", 1})},
+    {"swapchain-target-time", OPT_CHOICE(swapchain_target_time,
+        {"no", 0}, {"yes", 1}, {"ahead", 2})},
     {"override-display-fps", OPT_REPLACED("display-fps-override")},
     {0}
 };
