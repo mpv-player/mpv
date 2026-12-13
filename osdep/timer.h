@@ -32,6 +32,9 @@ int64_t mp_time_ns(void);
 // Return time in nanoseconds. Converts raw time in nanoseconds to mp time, subtracts init offset.
 int64_t mp_time_ns_from_raw_time(uint64_t raw_time);
 
+// Return raw time in nanoseconds.
+uint64_t mp_time_ns_to_raw_time(int64_t time_ns);
+
 #if HAVE_POSIX
 // Return time in nanoseconds. Converts a time of the given clock in
 // nanoseconds to mp time.
