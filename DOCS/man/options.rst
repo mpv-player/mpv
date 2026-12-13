@@ -2064,6 +2064,13 @@ Video
     internally. A setting of 1 means that the VO will wait for every frame to
     become visible before starting to render the next frame. (Default: 2)
 
+``--swapchain-target-time=<yes|no>``
+    Ask the swapchain to show a frame on the vsync it is timed for. This needs
+    a swapchain that can schedule presents, which is Vulkan with
+    ``VK_EXT_present_timing`` and ``--vo=gpu-next``. It applies to
+    ``--video-sync=audio`` on a display with a fixed refresh rate.
+    (Default: no)
+
 Audio
 -----
 
