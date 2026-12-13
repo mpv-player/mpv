@@ -78,12 +78,6 @@ class TitleBar: NSVisualEffectView {
             let def = UserDefaults.standard
             var action = def.string(forKey: "AppleActionOnDoubleClick")
 
-            // macOS 10.10 and earlier
-            if action == nil {
-                action = def.bool(forKey: "AppleMiniaturizeOnDoubleClick") == true ?
-                    "Minimize" : "Maximize"
-            }
-
             if action == "Minimize" {
                 window?.miniaturize(self)
             } else if action == "Maximize" {
