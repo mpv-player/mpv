@@ -252,6 +252,7 @@ sources = files(
     'video/out/gpu/video.c',
     'video/out/gpu/video_shaders.c',
     'video/out/libmpv_sw.c',
+    'video/out/present_sync.c',
     'video/out/vo.c',
     'video/out/vo_gpu.c',
     'video/out/vo_image.c',
@@ -1163,10 +1164,6 @@ features += {'xv': xv.found()}
 if features['xv']
     dependencies += xv
     sources += files('video/out/vo_xv.c')
-endif
-
-if features['wayland'] or features['x11'] or features['drm']
-    sources += ('video/out/present_sync.c')
 endif
 
 
