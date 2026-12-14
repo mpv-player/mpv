@@ -20,8 +20,10 @@
 #include <libavutil/uuid.h>
 
 #include "options/m_config.h"
+#include "osdep/timer.h"
 #include "video/out/placebo/ra_pl.h"
 #include "video/out/placebo/utils.h"
+#include "video/out/present_sync.h"
 
 #include "context.h"
 
@@ -148,6 +150,10 @@ struct priv {
     struct vulkan_opts *opts;
     struct ra_ctx_params params;
     struct ra_tex proxy_tex;
+    struct mp_present *present;
+    uint64_t frames;            // number of presented frames at the last swap
+    uint64_t shown;             // last frame passed to present_sync
+    int64_t frame_swaps[VO_MAX_SWAPCHAIN_DEPTH + 2];
 };
 
 static const struct ra_swapchain_fns vulkan_swapchain;
@@ -534,6 +540,7 @@ bool ra_vk_ctx_init(struct ra_ctx *ctx, struct mpvk_ctx *vk,
     p->vk = vk;
     p->params = params;
     p->opts = mp_get_config_group(p, ctx->global, &vulkan_conf);
+    p->present = mp_present_initialize(p);
 
     struct mppl_vulkan_params device_params = {
         .instance = vk->vkinst->instance,
@@ -637,12 +644,47 @@ static bool submit_frame(struct ra_swapchain *sw, const struct vo_frame *frame)
     return pl_swapchain_submit_frame(p->vk->swapchain);
 }
 
+static void update_present_sync(struct priv *p)
+{
+#if PL_API_VER >= 417
+    present_sync_swap(p->present);
+
+    struct pl_swapchain_timing t;
+    if (!pl_swapchain_get_timing(p->vk->swapchain, &t))
+        return;
+
+    if (t.frames_submitted != p->frames) {
+        p->frames = t.frames_submitted;
+        p->frame_swaps[p->frames % MP_ARRAY_SIZE(p->frame_swaps)] = p->present->swaps;
+    }
+
+    if (t.last_presented <= p->shown ||
+        t.frames_submitted - t.last_presented >= MP_ARRAY_SIZE(p->frame_swaps))
+        return;
+    p->shown = t.last_presented;
+
+    enum vo_refresh_kind kind = VO_REFRESH_UNKNOWN;
+    if (t.refresh_interval == UINT64_MAX) {
+        kind = VO_REFRESH_VARIABLE;
+    } else if (t.refresh_interval && t.refresh_interval == t.refresh_duration) {
+        kind = VO_REFRESH_FIXED;
+    }
+
+    // libplacebo reports on the clock that matches our mp_raw_time_ns() in
+    // practice, so use it directly for the timing calculations.
+    present_sync_update_values(p->present, mp_time_ns_from_raw_time(t.last_vsync), 0,
+                               t.refresh_duration,
+                               p->frame_swaps[p->shown % MP_ARRAY_SIZE(p->frame_swaps)], kind);
+#endif
+}
+
 static void swap_buffers(struct ra_swapchain *sw)
 {
     struct priv *p = sw->priv;
     pl_swapchain_swap_buffers(p->vk->swapchain);
     if (p->params.swap_buffers)
         p->params.swap_buffers(sw->ctx);
+    update_present_sync(p);
 }
 
 static void get_vsync(struct ra_swapchain *sw,
@@ -651,6 +693,9 @@ static void get_vsync(struct ra_swapchain *sw,
     struct priv *p = sw->priv;
     if (p->params.get_vsync)
         p->params.get_vsync(sw->ctx, info);
+    // Use Vulkan feedback only as a fallback.
+    if (info->displayed_time <= 0)
+        present_sync_get_info(p->present, info);
 }
 
 static bool set_color(struct ra_swapchain *sw, struct mp_image_params *params)

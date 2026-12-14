@@ -50,6 +50,11 @@ int64_t mp_time_ns_from_raw_time(uint64_t raw_time)
     return raw_time - raw_time_offset;
 }
 
+uint64_t mp_time_ns_to_raw_time(int64_t time_ns)
+{
+    return time_ns + raw_time_offset;
+}
+
 double mp_time_sec(void)
 {
     return mp_time_ns() / 1e9;

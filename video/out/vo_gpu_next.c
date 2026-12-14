@@ -24,6 +24,7 @@
 #include "common/msg.h"
 #include "misc/bstr.h"
 #include "options/m_config.h"
+#include "osdep/timer.h"
 #include "sub/osd.h"
 #include "video/hwdec.h"
 #include "video/mp_image.h"
@@ -39,6 +40,7 @@ struct priv {
     pl_swapchain sw;
     struct mppl_video *renderer;
     bool frame_pending;
+    int64_t frame_due;
     struct mp_image_params target_params;
 };
 
@@ -65,6 +67,40 @@ static bool set_colorspace_hint(struct priv *p, struct pl_color_space *hint)
     return false;
 }
 
+static void submit_frame(struct vo *vo)
+{
+    struct priv *p = vo->priv;
+    if (!p->frame_pending)
+        return;
+    p->frame_pending = false;
+
+#if PL_API_VER >= 418
+    uint64_t target = 0;
+    if (p->frame_due > 0 && vo->opts->swapchain_target_time)
+        target = mp_time_ns_to_raw_time(p->frame_due);
+    bool ok = pl_swapchain_submit_frame_ex(p->sw, pl_swapchain_submit_params(
+        .target = target,
+        .nearest_refresh = true,
+    ));
+#else
+    bool ok = pl_swapchain_submit_frame(p->sw);
+#endif
+    if (!ok)
+        MP_ERR(vo, "Failed presenting frame!\n");
+}
+
+static bool submit_ahead(struct vo *vo, struct vo_frame *frame)
+{
+#if PL_API_VER >= 419
+    struct priv *p = vo->priv;
+    struct pl_swapchain_timing timing;
+    return vo->opts->swapchain_target_time == 2 && frame->due > 0 &&
+           pl_swapchain_get_timing(p->sw, &timing) && timing.can_target;
+#else
+    return false;
+#endif
+}
+
 static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 {
     struct priv *p = vo->priv;
@@ -86,6 +122,8 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
         external_params = set_colorspace_hint(p, NULL);
     }
 
+    // Check if the frame can be submitted ahead of time based on swapchain timing
+    bool ahead = submit_ahead(vo, frame);
     struct pl_swapchain_frame swframe;
     bool should_draw = sw->fns->start_frame(sw, NULL); // for wayland logic
     if (!should_draw || !pl_swapchain_start_frame(p->sw, &swframe)) {
@@ -102,6 +140,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
                                       hint_mode == MPPL_VIDEO_HINT_NONE ? NULL : &hint,
                                       &target_params);
     p->frame_pending = true;
+    p->frame_due = frame->due;
+    if (ahead)
+        submit_frame(vo);
     if (!ok)
         return VO_TRUE;
 
@@ -124,12 +165,7 @@ static void flip_page(struct vo *vo)
     struct priv *p = vo->priv;
     struct ra_swapchain *sw = p->ra_ctx->swapchain;
 
-    if (p->frame_pending) {
-        if (!pl_swapchain_submit_frame(p->sw))
-            MP_ERR(vo, "Failed presenting frame!\n");
-        p->frame_pending = false;
-    }
-
+    submit_frame(vo);
     sw->fns->swap_buffers(sw);
 }
 
