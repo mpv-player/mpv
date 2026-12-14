@@ -7446,6 +7446,17 @@ them.
         best choice. It depends on your compositor, driver, and display
         capabilities. However in most cases ``auto`` mode should work fine.
 
+    .. admonition:: Note (Android)
+
+        The Android GPU context cannot query the display's HDR capabilities,
+        so ``auto`` does not set the target colorspace. To use HDR output, the
+        embedding application must query the display itself (for example with
+        ``Display.getHdrCapabilities()``) and set
+        ``--target-colorspace-hint=yes``. With
+        ``--target-colorspace-hint-mode=source`` the source's PQ or HLG
+        transfer function is passed through. Set ``--target-peak`` to the
+        display's reported peak brightness for HDR content.
+
 ``--target-colorspace-hint-mode=<target|source|source-dynamic>``
     Select which metadata to use for the ``--target-colorspace-hint``.
     (Only for ``--vo=gpu-next``)
