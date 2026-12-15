@@ -122,6 +122,13 @@ static bool create_gpu(struct gpu_ctx *ctx, bool probing)
     return true;
 }
 
+#if HAVE_GL && defined(PL_HAVE_OPENGL)
+static void gl_swap_buffers(void *priv)
+{
+    ra_gl_ctx_swap_buffers(priv);
+}
+#endif
+
 bool gpu_ctx_create_swapchain(struct gpu_ctx *ctx, int swapchain_depth)
 {
 #if HAVE_VULKAN
@@ -156,6 +163,8 @@ bool gpu_ctx_create_swapchain(struct gpu_ctx *ctx, int swapchain_depth)
         struct GL *gl = ra_gl_get(ctx->ra_ctx->ra);
         pl_opengl opengl = pl_opengl_get(ctx->gpu);
         ctx->swapchain = pl_opengl_create_swapchain(opengl, pl_opengl_swapchain_params(
+            .swap_buffers = gl_swap_buffers,
+            .priv = ctx->ra_ctx->swapchain,
             .max_swapchain_depth = swapchain_depth,
             .framebuffer.flipped = gl->flipped,
         ));
@@ -234,6 +243,19 @@ bool gpu_ctx_resize(struct gpu_ctx *ctx, int w, int h)
 #endif
 
     return pl_swapchain_resize(ctx->swapchain, &w, &h);
+}
+
+void gpu_ctx_swap_buffers(struct gpu_ctx *ctx)
+{
+#if HAVE_GL && defined(PL_HAVE_OPENGL)
+    if (ra_is_gl(ctx->ra_ctx->ra)) {
+        pl_swapchain_swap_buffers(ctx->swapchain);
+        return;
+    }
+#endif
+
+    struct ra_swapchain *sw = ctx->ra_ctx->swapchain;
+    sw->fns->swap_buffers(sw);
 }
 
 void gpu_ctx_destroy(struct gpu_ctx **ctxp)
