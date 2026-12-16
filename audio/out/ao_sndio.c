@@ -285,6 +285,14 @@ static void get_state(struct ao *ao, struct mp_pcm_state *state)
 
     process_events(ao);
 
+    if (sio_eof(p->hdl)) {
+        MP_WARN(ao, "EOF detected: requesting reload.\n");
+        p->playing = false;
+        *state = (struct mp_pcm_state){0};
+        ao_request_reload(ao);
+        return;
+    }
+
     /* how many samples we can play without blocking */
     state->free_samples = ao->device_buffer - p->delay;
     state->free_samples = state->free_samples / p->par.round * p->par.round;
@@ -293,12 +301,12 @@ static void get_state(struct ao *ao, struct mp_pcm_state *state)
     /* delay in seconds between first and last sample in buffer */
     state->delay = p->delay / (double)p->par.rate;
 
-    /* report unexpected EOF / underrun */
+    /* report unexpected underrun */
     if ((state->queued_samples &&
         (state->queued_samples < state->free_samples) &&
-        p->playing) || sio_eof(p->hdl))
+        p->playing))
     {
-        MP_VERBOSE(ao, "get_state: EOF/underrun detected.\n");
+        MP_VERBOSE(ao, "get_state: underrun detected.\n");
         MP_VERBOSE(ao, "get_state: free: %d, queued: %d, delay: %lf\n", \
                 state->free_samples, state->queued_samples, state->delay);
         p->playing = false;
