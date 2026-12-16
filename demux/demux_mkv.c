@@ -3009,7 +3009,7 @@ static bool split_webvtt_cue(bstr data, struct webvtt_cue_parts *out)
         text_len = len;
     }
 
-    if (text_len <= 0)
+    if (text_len < 0)
         return false;
 
     *out = (struct webvtt_cue_parts) {
