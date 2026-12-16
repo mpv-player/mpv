@@ -8127,10 +8127,12 @@ them.
     (``--vo=gpu-next`` only)
 
 ``--use-embedded-icc-profile``
-    Load the embedded ICC profile contained in media files such as PNG images.
-    (Default: yes). Note that this option only works when also using a display
-    ICC profile (``--icc-profile`` or ``--icc-profile-auto``), and also
-    requires LittleCMS 2 support.
+    Use the ICC profile embedded in media files such as PNG images as their
+    colorspace, in place of the color tags (Default: yes). Requires LittleCMS 2
+    support.
+
+    With ``--vo=gpu``, this only works when also using a display ICC profile
+    (``--icc-profile`` or ``--icc-profile-auto``).
 
 ``--icc-profile=<file>``
     Load an ICC profile and use it to transform video RGB to screen output.

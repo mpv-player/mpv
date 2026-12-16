@@ -161,6 +161,7 @@ struct mppl_video {
     struct pl_icc_params icc_params;
     char *icc_path;
     pl_icc_object icc_profile;
+    bool use_embedded_icc;
 
     // Cached shaders, preserved across options updates
     struct user_hook *user_hooks;
@@ -997,6 +998,24 @@ static bool upload_planes_sw(struct mppl_video *p, pl_gpu gpu, struct mp_image *
     return true;
 }
 
+static struct pl_icc_profile get_image_profile(struct mppl_video *p, const struct mp_image *mpi)
+{
+    if (!p->use_embedded_icc || !mpi->icc_profile)
+        return (struct pl_icc_profile){0};
+
+    struct pl_icc_profile profile = {
+        .data = mpi->icc_profile->data,
+        .len = mpi->icc_profile->size,
+    };
+
+    // Compute a unique signature for any attached ICC profile. Wasteful in
+    // theory if the ICC profile is the same for multiple frames, but in
+    // practice ICC profiles are overwhelmingly going to be attached to
+    // still images so it shouldn't matter.
+    pl_icc_profile_compute_signature(&profile);
+    return profile;
+}
+
 static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src,
                       struct pl_frame *frame)
 {
@@ -1024,10 +1043,7 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
     *frame = (struct pl_frame) {
         .color = par.color,
         .repr = par.repr,
-        .profile = {
-            .data = mpi->icc_profile ? mpi->icc_profile->data : NULL,
-            .len = mpi->icc_profile ? mpi->icc_profile->size : 0,
-        },
+        .profile = get_image_profile(p, mpi),
         .rotation = par.rotate / 90,
         .user_data = mpi,
     };
@@ -1110,12 +1126,6 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
 
     if (mpi->film_grain)
         pl_film_grain_from_av(&frame->film_grain, (AVFilmGrainParams *) mpi->film_grain->data);
-
-    // Compute a unique signature for any attached ICC profile. Wasteful in
-    // theory if the ICC profile is the same for multiple frames, but in
-    // practice ICC profiles are overwhelmingly going to be attached to
-    // still images so it shouldn't matter.
-    pl_icc_profile_compute_signature(&frame->profile);
 
     // Update LUT attached to this frame
     update_lut(p, &p->next_opts->image_lut);
@@ -2660,6 +2670,11 @@ static void update_icc_opts(struct mppl_video *p, const struct mp_icc_opts *opts
 {
     if (!opts)
         return;
+
+    if (p->use_embedded_icc != opts->use_embedded) {
+        p->use_embedded_icc = opts->use_embedded;
+        p->want_reset = true;
+    }
 
     if (!opts->profile_auto && !p->icc_path) {
         // Un-set any auto-loaded profiles if icc-profile-auto was disabled
