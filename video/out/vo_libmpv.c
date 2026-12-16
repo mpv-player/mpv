@@ -493,12 +493,26 @@ int mpv_render_context_get_info(mpv_render_context *ctx,
         res = 0;
         break;
     }
-    default:;
+    default:
+        if (ctx->renderer->fns->get_info)
+            res = ctx->renderer->fns->get_info(ctx->renderer, param);
     }
 
     mp_mutex_unlock(&ctx->lock);
     return res;
 }
+
+#if !HAVE_VULKAN
+uint32_t mpv_vulkan_min_api_version(void)
+{
+    return 0;
+}
+
+const struct VkPhysicalDeviceFeatures2 *mpv_vulkan_required_features(void)
+{
+    return NULL;
+}
+#endif
 
 static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 {
