@@ -145,7 +145,7 @@ struct mppl_video {
     bool flush_cache;
     bool paused;
     float last_ref_luma;
-    int last_srgb_power22;
+    enum pl_color_transfer srgb_input_trc;
     int req_frames;
 
     pl_options pars;
@@ -924,6 +924,18 @@ static float get_ref_luma(struct mppl_video *p)
     return p->display_ref_luma;
 }
 
+// The sRGB EOTF is a pure gamma 2.2 function. See reference display in
+// IEC 61966-2-1-1999.
+static enum pl_color_transfer get_srgb_input_trc(struct mppl_video *p, pl_icc_object icc)
+{
+    const struct gl_video_opts *opts = p->opts_cache->opts;
+    // The display profile delinearizes with its own curve, match it.
+    if (opts->treat_srgb_as_power22 & 4 && icc && icc->csp.transfer == PL_COLOR_TRC_SRGB)
+        return PL_COLOR_TRC_SRGB;
+
+    return opts->treat_srgb_as_power22 & 1 ? PL_COLOR_TRC_GAMMA22 : PL_COLOR_TRC_SRGB;
+}
+
 static bool use_ref_luma(const struct pl_color_space *csp, const struct pl_color_space *target_csp)
 {
     if (!pl_color_transfer_is_hdr(csp->transfer))
@@ -1020,16 +1032,12 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
         .user_data = mpi,
     };
 
-    const struct gl_video_opts *opts = p->opts_cache->opts;
     float ref_luma;
     if (!pl_color_transfer_is_hdr(frame->color.transfer) && (ref_luma = get_ref_luma(p)))
         frame->color.hdr.max_luma = ref_luma;
 
-    if (opts->treat_srgb_as_power22 & 1 && frame->color.transfer == PL_COLOR_TRC_SRGB) {
-        // The sRGB EOTF is a pure gamma 2.2 function. See reference display in
-        // IEC 61966-2-1-1999. Linearize sRGB to display light.
-        frame->color.transfer = PL_COLOR_TRC_GAMMA22;
-    }
+    if (frame->color.transfer == PL_COLOR_TRC_SRGB)
+        frame->color.transfer = p->srgb_input_trc;
 
     if (fp->hwdec) {
         p->sw_upload_perf.count = 0;
@@ -1399,8 +1407,10 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
 
     // Reset the queue to map the frame again with new value.
     float ref_luma = get_ref_luma(p);
-    p->want_reset = p->want_reset || p->last_ref_luma != ref_luma;
+    enum pl_color_transfer srgb_trc = get_srgb_input_trc(p, p->icc_profile);
+    p->want_reset = p->want_reset || p->last_ref_luma != ref_luma || p->srgb_input_trc != srgb_trc;
     p->last_ref_luma = ref_luma;
+    p->srgb_input_trc = srgb_trc;
 
     // Frames up to last_id were pushed before the seek. Redraws of them keep
     // the queue as it is, the reset happens with the first new frame.
@@ -1958,6 +1968,10 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
     // to be independent of the system reference luminance.
     if (!pl_color_transfer_is_hdr(image.color.transfer))
         image.color.hdr.max_luma = 0;
+
+    // The display profile does not apply to video screenshots either.
+    if (!args->scaled && image.color.transfer == PL_COLOR_TRC_SRGB)
+        image.color.transfer = get_srgb_input_trc(p, NULL);
 
     struct mp_rect src = p->src, dst = p->dst;
     struct mp_osd_res osd = p->osd_res;
@@ -2955,9 +2969,4 @@ static void update_render_options(struct mppl_video *p)
 
     MP_DBG(p, "Render options updated, flushing renderer cache.\n");
     p->flush_cache = p->paused || !p->next_opts->inter_preserve;
-
-    // This option is baked into mapped frames. Reset the queue to map the
-    // queued frames again.
-    p->want_reset = p->want_reset || ((p->last_srgb_power22 ^ opts->treat_srgb_as_power22) & 1);
-    p->last_srgb_power22 = opts->treat_srgb_as_power22;
 }

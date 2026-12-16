@@ -7825,7 +7825,8 @@ them.
 
     ``auto`` behaves like ``both``, with possible platform-specific adjustments
     to ensure a consistent appearance. Depending on the platform, the sRGB EOTF
-    used by the system compositor may differ.
+    used by the system compositor may differ. With a display ICC profile that
+    has the piecewise sRGB curve, sRGB input is linearized with that curve too.
 
     The default is ``auto``. (Only for ``--vo=gpu-next``)
 
