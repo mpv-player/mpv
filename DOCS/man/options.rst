@@ -7549,7 +7549,9 @@ them.
     ``--target-*`` options override the metadata in both modes.
 
     .. note::
-        The ICC profile always takes precedence over any metadata.
+        The display ICC profile always takes precedence over any metadata.
+        An ICC profile embedded in the file takes the place of its color tags
+        (see ``--use-embedded-icc-profile``).
 
     .. note::
         It is highly recommended to use ``--target-colorspace-hint=<auto|yes>``
