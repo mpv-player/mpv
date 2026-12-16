@@ -162,6 +162,8 @@ struct mppl_video {
     char *icc_path;
     pl_icc_object icc_profile;
     bool use_embedded_icc;
+    pl_icc_object image_icc;  // Last opened embedded profile
+    uint64_t image_icc_signature;
 
     // Cached shaders, preserved across options updates
     struct user_hook *user_hooks;
@@ -1016,6 +1018,28 @@ static struct pl_icc_profile get_image_profile(struct mppl_video *p, const struc
     return profile;
 }
 
+static pl_icc_object get_image_icc(struct mppl_video *p, const struct pl_icc_profile *profile)
+{
+    if (profile->signature != p->image_icc_signature) {
+        pl_icc_update(p->pllog, &p->image_icc, profile, NULL);
+        p->image_icc_signature = profile->signature;
+    }
+    return p->image_icc;
+}
+
+static struct pl_color_space get_image_csp(struct mppl_video *p, const struct mp_image *mpi)
+{
+    struct pl_color_space csp = mpi->params.color;
+    struct pl_icc_profile profile = get_image_profile(p, mpi);
+    pl_icc_object icc = get_image_icc(p, &profile);
+    if (icc) {
+        csp.primaries = icc->containing_primaries;
+        if (icc->csp.transfer)
+            csp.transfer = icc->csp.transfer;
+    }
+    return csp;
+}
+
 static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src,
                       struct pl_frame *frame)
 {
@@ -1536,7 +1560,8 @@ enum mppl_video_hint mppl_video_get_target_hint(struct mppl_video *p, struct vo_
     bool target_hint = p->next_opts->target_hint == 1 ||
                        (p->next_opts->target_hint == -1 && !target_unknown);
     if (target_hint && frame->current) {
-        const struct pl_color_space *source = &frame->current->params.color;
+        struct pl_color_space image_csp = get_image_csp(p, frame->current);
+        const struct pl_color_space *source = &image_csp;
         const struct pl_color_space *target = &target_csp;
         hint = *source;
         // Apply target contrast to the hint, this is important for SDR, because
@@ -1703,11 +1728,12 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
         ((opts->sdr_adjust_gamma == 0 && opts->target_trc == PL_COLOR_TRC_UNKNOWN) ||
          opts->sdr_adjust_gamma == -1))
     {
-        switch (frame->current->params.color.transfer) {
+        enum pl_color_transfer image_trc = get_image_csp(p, frame->current).transfer;
+        switch (image_trc) {
         case PL_COLOR_TRC_BT_1886:
         case PL_COLOR_TRC_GAMMA22:
         case PL_COLOR_TRC_SRGB:
-            target.color.transfer = frame->current->params.color.transfer;
+            target.color.transfer = image_trc;
         }
     }
     if (target.color.transfer == PL_COLOR_TRC_SRGB) {
@@ -2488,6 +2514,7 @@ void mppl_video_uninit(struct mppl_video *p)
     pl_lut_free(&p->next_opts->target_lut.lut);
 
     pl_icc_close(&p->icc_profile);
+    pl_icc_close(&p->image_icc);
     pl_renderer_destroy(&p->rr);
 
     for (int i = 0; i < VO_PASS_PERF_MAX; ++i) {
