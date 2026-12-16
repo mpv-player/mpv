@@ -8607,7 +8607,7 @@ void mp_option_run_callback(struct MPContext *mpctx, struct mp_option_callback *
 
     if (opt_ptr == &opts->playback_speed || opt_ptr == &opts->playback_pitch ||
         opt_ptr == &opts->pitch_correction) {
-        update_playback_speed(mpctx);
+        audio_change_playback_speed(mpctx);
         mp_wakeup_core(mpctx);
     }
 
