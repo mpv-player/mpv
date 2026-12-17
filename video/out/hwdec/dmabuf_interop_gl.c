@@ -17,6 +17,8 @@
 
 #include "dmabuf_interop.h"
 
+#include <stdio.h>
+
 #include <drm_fourcc.h>
 #include <EGL/egl.h>
 #include "video/out/opengl/ra_gl.h"
@@ -64,7 +66,183 @@ struct vaapi_gl_mapper_priv {
     void (EGLAPIENTRY *EGLImageTargetTexture2DOES)(GLenum, GLeglImageOES);
     void (EGLAPIENTRY *EGLImageTargetTexStorageEXT)(GLenum, GLeglImageOES,
                                                     const GLint *);
+
+    // NV15 unpacking: the packed planes are imported as R8 textures
+    // (nv15_src, per frame) and a shader writes P010 planes (nv15_dst).
+    GLuint nv15_src[2];
+    GLuint nv15_dst[2];
+    GLuint nv15_fbo, nv15_vao, nv15_prog;
+    GLint nv15_loc_src, nv15_loc_chroma;
 };
+
+#ifdef DRM_FORMAT_NV15
+/*
+ * DRM_FORMAT_NV15 stores 10-bit samples packed little-endian, four samples
+ * in five bytes, with an interleaved Cb/Cr plane at half resolution. Each
+ * output texel reads the two bytes that hold its sample. The result is
+ * written the way P010 stores it (10 bits in the top of 16).
+ */
+static const char nv15_vs_body[] =
+    "void main() {\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 v = vec2(float((id << 1) & 2), float(id & 2));\n"
+    "    gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+static const char nv15_fs_body[] =
+    "uniform sampler2D src;\n"
+    "uniform int chroma;\n"
+    "out vec4 color;\n"
+    "uint byte_at(int x, int y) {\n"
+    "    return uint(texelFetch(src, ivec2(x, y), 0).r * 255.0 + 0.5);\n"
+    "}\n"
+    "uint sample10(int i, int y) {\n"
+    "    int bit = i * 10;\n"
+    "    int b = bit >> 3;\n"
+    "    uint v = byte_at(b, y) | (byte_at(b + 1, y) << 8u);\n"
+    "    return (v >> uint(bit & 7)) & 1023u;\n"
+    "}\n"
+    "float p010(uint v) {\n"
+    "    return float(v << 6u) / 65535.0;\n"
+    "}\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    if (chroma != 0) {\n"
+    "        color = vec4(p010(sample10(2 * p.x, p.y)),\n"
+    "                     p010(sample10(2 * p.x + 1, p.y)), 0.0, 1.0);\n"
+    "    } else {\n"
+    "        color = vec4(p010(sample10(p.x, p.y)), 0.0, 0.0, 1.0);\n"
+    "    }\n"
+    "}\n";
+
+static GLuint nv15_compile(struct ra_hwdec_mapper *mapper, GLenum type,
+                           const char *body)
+{
+    GL *gl = ra_gl_get(mapper->ra);
+    char header[128];
+    if (gl->es) {
+        snprintf(header, sizeof(header), "#version 300 es\n"
+                 "precision highp float;\nprecision highp int;\n"
+                 "precision highp sampler2D;\n");
+    } else {
+        snprintf(header, sizeof(header), "#version %d\n",
+                 MPMAX(gl->glsl_version, 130));
+    }
+    const char *src[2] = {header, body};
+    GLuint shader = gl->CreateShader(type);
+    gl->ShaderSource(shader, 2, src, NULL);
+    gl->CompileShader(shader);
+    GLint ok = 0;
+    gl->GetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = {0};
+        gl->GetShaderInfoLog(shader, sizeof(log), NULL, log);
+        MP_ERR(mapper, "NV15 unpack shader failed to compile: %s\n", log);
+        gl->DeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+static bool nv15_init(struct ra_hwdec_mapper *mapper)
+{
+    struct dmabuf_interop_priv *p_mapper = mapper->priv;
+    struct vaapi_gl_mapper_priv *p = p_mapper->interop_mapper_priv;
+    GL *gl = ra_gl_get(mapper->ra);
+
+    GLuint vs = nv15_compile(mapper, GL_VERTEX_SHADER, nv15_vs_body);
+    GLuint fs = nv15_compile(mapper, GL_FRAGMENT_SHADER, nv15_fs_body);
+    if (!vs || !fs) {
+        if (vs)
+            gl->DeleteShader(vs);
+        if (fs)
+            gl->DeleteShader(fs);
+        return false;
+    }
+    p->nv15_prog = gl->CreateProgram();
+    gl->AttachShader(p->nv15_prog, vs);
+    gl->AttachShader(p->nv15_prog, fs);
+    gl->LinkProgram(p->nv15_prog);
+    gl->DeleteShader(vs);
+    gl->DeleteShader(fs);
+    GLint ok = 0;
+    gl->GetProgramiv(p->nv15_prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = {0};
+        gl->GetProgramInfoLog(p->nv15_prog, sizeof(log), NULL, log);
+        MP_ERR(mapper, "NV15 unpack shader failed to link: %s\n", log);
+        return false;
+    }
+    p->nv15_loc_src = gl->GetUniformLocation(p->nv15_prog, "src");
+    p->nv15_loc_chroma = gl->GetUniformLocation(p->nv15_prog, "chroma");
+
+    gl->GenFramebuffers(1, &p->nv15_fbo);
+    gl->GenVertexArrays(1, &p->nv15_vao);
+
+    // P010 output planes: R16 (luma) and RG16 (chroma at half size).
+    gl->GenTextures(2, p->nv15_dst);
+    for (int n = 0; n < 2; n++) {
+        GLint internal_format;
+        GLenum format, type;
+        ra_gl_get_format(p->planes[n], &internal_format, &format, &type);
+        int w = mp_image_plane_w(&p_mapper->layout, n);
+        int h = mp_image_plane_h(&p_mapper->layout, n);
+        gl->BindTexture(GL_TEXTURE_2D, p->nv15_dst[n]);
+        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl->TexImage2D(GL_TEXTURE_2D, 0, internal_format, w, h, 0, format,
+                       type, NULL);
+
+        gl->BindFramebuffer(GL_FRAMEBUFFER, p->nv15_fbo);
+        gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                 GL_TEXTURE_2D, p->nv15_dst[n], 0);
+        GLenum status = gl->CheckFramebufferStatus(GL_FRAMEBUFFER);
+        gl->BindFramebuffer(GL_FRAMEBUFFER, 0);
+        gl->BindTexture(GL_TEXTURE_2D, 0);
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            MP_ERR(mapper, "NV15 unpack: %s is not renderable (0x%x)\n",
+                   p->planes[n]->name, status);
+            return false;
+        }
+
+        struct ra_tex_params params = {
+            .dimensions = 2,
+            .w = w,
+            .h = h,
+            .d = 1,
+            .format = p->planes[n],
+            .render_src = true,
+            .src_linear = true,
+        };
+        p_mapper->tex[n] = ra_create_wrapped_tex(mapper->ra, &params,
+                                                 p->nv15_dst[n]);
+        if (!p_mapper->tex[n])
+            return false;
+    }
+
+    MP_VERBOSE(mapper, "Unpacking NV15 to P010 on the GPU\n");
+    return true;
+}
+
+static void nv15_uninit(const struct ra_hwdec_mapper *mapper)
+{
+    struct dmabuf_interop_priv *p_mapper = mapper->priv;
+    struct vaapi_gl_mapper_priv *p = p_mapper->interop_mapper_priv;
+    GL *gl = ra_gl_get(mapper->ra);
+
+    for (int n = 0; n < 2; n++)
+        ra_tex_free(mapper->ra, &p_mapper->tex[n]);
+    gl->DeleteTextures(2, p->nv15_dst);
+    if (p->nv15_fbo)
+        gl->DeleteFramebuffers(1, &p->nv15_fbo);
+    if (p->nv15_vao)
+        gl->DeleteVertexArrays(1, &p->nv15_vao);
+    if (p->nv15_prog)
+        gl->DeleteProgram(p->nv15_prog);
+}
+#endif
 
 static bool gl_create_textures(struct ra_hwdec_mapper *mapper)
 {
@@ -150,6 +328,11 @@ static bool vaapi_gl_mapper_init(struct ra_hwdec_mapper *mapper,
     for (int n = 0; n < desc->num_planes; n++) {
         p->planes[n] = desc->planes[n];
     }
+#ifdef DRM_FORMAT_NV15
+    if (p_mapper->nv15)
+        return nv15_init(mapper);
+#endif
+
     if (p->EGLImageTargetTexture2DOES) {
         // created only once
         if (!gl_create_textures(mapper))
@@ -165,7 +348,13 @@ static void vaapi_gl_mapper_uninit(const struct ra_hwdec_mapper *mapper)
     struct vaapi_gl_mapper_priv *p = p_mapper->interop_mapper_priv;
 
     if (p) {
-        gl_delete_textures(mapper);
+        if (p_mapper->nv15) {
+#ifdef DRM_FORMAT_NV15
+            nv15_uninit(mapper);
+#endif
+        } else {
+            gl_delete_textures(mapper);
+        }
         talloc_free(p);
         p_mapper->interop_mapper_priv = NULL;
     }
@@ -197,12 +386,94 @@ static void vaapi_gl_mapper_uninit(const struct ra_hwdec_mapper *mapper)
     } \
     } while (0)
 
+#ifdef DRM_FORMAT_NV15
+static bool nv15_map(struct ra_hwdec_mapper *mapper,
+                     struct dmabuf_interop *dmabuf_interop,
+                     bool probing)
+{
+    struct dmabuf_interop_priv *p_mapper = mapper->priv;
+    struct vaapi_gl_mapper_priv *p = p_mapper->interop_mapper_priv;
+    GL *gl = ra_gl_get(mapper->ra);
+
+    const AVDRMLayerDescriptor *layer = &p_mapper->desc.layers[0];
+    if (p_mapper->desc.nb_layers != 1 || layer->format != DRM_FORMAT_NV15 ||
+        layer->nb_planes != 2)
+    {
+        mp_msg(mapper->log, probing ? MSGL_DEBUG : MSGL_ERR,
+               "Expected a single-layer NV15 frame, got format 0x%08X\n",
+               layer->format);
+        return false;
+    }
+
+    // Both planes hold w samples per row (Y, or Cb/Cr pairs) of 10 bits.
+    int row_bytes = (p_mapper->layout.w * 10 + 7) / 8;
+    gl->GenTextures(2, p->nv15_src);
+    for (int j = 0; j < 2; j++) {
+        int i = 0; // layer index, for ADD_PLANE_ATTRIBS
+        int attribs[48] = {EGL_NONE};
+        int num_attribs = 0;
+        ADD_ATTRIB(EGL_LINUX_DRM_FOURCC_EXT, DRM_FORMAT_R8);
+        ADD_ATTRIB(EGL_WIDTH, row_bytes);
+        ADD_ATTRIB(EGL_HEIGHT, mp_image_plane_h(&p_mapper->layout, j));
+        ADD_PLANE_ATTRIBS(0);
+
+        p->images[j] = p->CreateImageKHR(eglGetCurrentDisplay(),
+            EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attribs);
+        if (!p->images[j]) {
+            mp_msg(mapper->log, probing ? MSGL_DEBUG : MSGL_ERR,
+                   "Failed to import NV15 plane in EGL: %u\n", eglGetError());
+            gl->DeleteTextures(2, p->nv15_src);
+            return false;
+        }
+        gl->BindTexture(GL_TEXTURE_2D, p->nv15_src[j]);
+        if (p->EGLImageTargetTexStorageEXT) {
+            p->EGLImageTargetTexStorageEXT(GL_TEXTURE_2D, p->images[j], NULL);
+        } else {
+            p->EGLImageTargetTexture2DOES(GL_TEXTURE_2D, p->images[j]);
+        }
+        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+
+    gl->BindFramebuffer(GL_FRAMEBUFFER, p->nv15_fbo);
+    gl->UseProgram(p->nv15_prog);
+    gl->BindVertexArray(p->nv15_vao);
+    gl->Disable(GL_BLEND);
+    gl->Disable(GL_SCISSOR_TEST);
+    gl->ActiveTexture(GL_TEXTURE0);
+    gl->Uniform1i(p->nv15_loc_src, 0);
+    for (int n = 0; n < 2; n++) {
+        gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                 GL_TEXTURE_2D, p->nv15_dst[n], 0);
+        gl->Viewport(0, 0, mp_image_plane_w(&p_mapper->layout, n),
+                     mp_image_plane_h(&p_mapper->layout, n));
+        gl->BindTexture(GL_TEXTURE_2D, p->nv15_src[n]);
+        gl->Uniform1i(p->nv15_loc_chroma, n);
+        gl->DrawArrays(GL_TRIANGLES, 0, 3);
+        mapper->tex[n] = p_mapper->tex[n];
+    }
+    gl->BindTexture(GL_TEXTURE_2D, 0);
+    gl->BindVertexArray(0);
+    gl->UseProgram(0);
+    gl->BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    // The draws keep the sources alive; the EGL images go in unmap.
+    gl->DeleteTextures(2, p->nv15_src);
+    return true;
+}
+#endif
+
 static bool vaapi_gl_map(struct ra_hwdec_mapper *mapper,
                          struct dmabuf_interop *dmabuf_interop,
                          bool probing)
 {
     struct dmabuf_interop_priv *p_mapper = mapper->priv;
     struct vaapi_gl_mapper_priv *p = p_mapper->interop_mapper_priv;
+
+#ifdef DRM_FORMAT_NV15
+    if (p_mapper->nv15)
+        return nv15_map(mapper, dmabuf_interop, probing);
+#endif
 
     GL *gl = ra_gl_get(mapper->ra);
 
@@ -323,7 +594,8 @@ static void vaapi_gl_unmap(struct ra_hwdec_mapper *mapper)
     if (!p)
         return;
 
-    if (p->EGLImageTargetTexStorageEXT) {
+    // NV15 keeps its P010 output textures across frames.
+    if (p->EGLImageTargetTexStorageEXT && !p_mapper->nv15) {
         // textures are immutable, can't reuse
         gl_delete_textures(mapper);
     }
@@ -361,6 +633,12 @@ bool dmabuf_interop_gl_init(const struct ra_hwdec *hw,
 
     dmabuf_interop->use_modifiers =
         gl_check_extension(exts, "EGL_EXT_image_dma_buf_import_modifiers");
+
+#ifdef DRM_FORMAT_NV15
+    // texelFetch, integer ops and gl_VertexID need GLSL 1.30 / ES 3.00.
+    dmabuf_interop->nv15_unpack = gl->es ? gl->es >= 300
+                                         : gl->glsl_version >= 130;
+#endif
 
     MP_VERBOSE(hw, "Using EGL dmabuf interop via %s\n", imageext);
 
