@@ -203,6 +203,8 @@ void osd_free(struct osd_state *osd);
 
 bool osd_query_and_reset_want_redraw(struct osd_state *osd);
 
+void osd_stage_frame(struct osd_state *osd, double pts, double next_pts);
+void osd_take_staged(struct osd_state *osd);
 void osd_set_text(struct osd_state *osd, const char *text);
 void osd_set_sub(struct osd_state *osd, int index, struct dec_sub *dec_sub);
 
@@ -235,6 +237,9 @@ void osd_draw(struct osd_state *osd, struct mp_osd_res res,
 struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
                                    double video_pts, int draw_flags,
                                    const bool formats[SUBBITMAP_COUNT]);
+bool osd_prefetch(struct osd_state *osd, struct mp_osd_res res,
+                  double video_pts, int draw_flags,
+                  const bool formats[SUBBITMAP_COUNT]);
 
 struct mp_image;
 void osd_draw_on_image(struct osd_state *osd, struct mp_osd_res res,

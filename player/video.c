@@ -1337,6 +1337,7 @@ void write_video(struct MPContext *mpctx)
 
     schedule_frame(mpctx, frame);
 
+    handle_playback_time(mpctx);
     mpctx->osd_force_update = true;
     update_osd_msg(mpctx);
 
