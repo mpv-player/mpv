@@ -494,10 +494,10 @@ Configurable Options
     Width of the track number labels next to the audio/subtitle track selector
     icons. Set to ``0`` to hide track numbers and show only the icons.
 
-``greenandgrumpy``
-    Default: no
+``christian_opt_in``
+    Default: false
 
-    Set to ``yes`` to reduce festivity (i.e. disable santa hat in December.)
+    Set to ``true`` to increase Christian festivity (i.e. enable santa hat logo in December.)
 
 ``chapter_fmt``
     Default: ``Chapter: %s``

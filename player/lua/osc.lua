@@ -60,7 +60,7 @@ local user_opts = {
     floatingwidth = 700,          -- width of the floating layout
     floatingalpha = 105,          -- alpha of the floating layout background
     tracknumberswidth = 35,       -- width for track number labels (0 = icon only)
-    greenandgrumpy = false,     -- disable santa hat
+    christian_opt_in = false,     -- disabled due to pascifism, by default, you may celebrate the Christian culture (santa hat logo), in December, by changing this to true, it's opt-in now
     chapter_fmt = "Chapter: %s", -- chapter print format for seekbar-hover. "no" to disable
     unicodeminus = false,       -- whether to use the Unicode minus sign character
     icon_style = "layout",      -- icon style: layout/classic/fluent
@@ -3113,7 +3113,7 @@ local function render_logo()
     end
 
     -- Santa hat
-    if is_december and not user_opts.greenandgrumpy then
+    if is_december and user_opts.christian_opt_in then
         for _, line in ipairs(santa_hat_lines) do
             ass:new_event()
             ass:append(line_prefix .. line)
