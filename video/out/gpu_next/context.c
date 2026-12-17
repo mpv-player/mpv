@@ -68,6 +68,12 @@ static bool create_gpu(struct gpu_ctx *ctx, bool probing)
 
     mppl_log_set_probing(ctx->pllog, probing);
 
+    // An ra_pl that no vulkan swapchain context owns. Its creator owns the
+    // pl_gpu.
+    pl_gpu ra_gpu = ra_pl_get(ctx->ra_ctx->ra);
+    if (ra_gpu)
+        ctx->gpu = ra_gpu;
+
 #if HAVE_D3D11 && defined(PL_HAVE_D3D11)
     if (ra_is_d3d11(ctx->ra_ctx->ra)) {
         ID3D11Device *device = ra_d3d11_get_device(ctx->ra_ctx->ra);
