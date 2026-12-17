@@ -1138,17 +1138,20 @@ Program Behavior
 Watch Later
 -----------
 
-``--save-position-on-quit``
-    Always save the current playback position on quit, and also when the
-    ``loadfile`` command is used to replace the current playlist. When this file
-    is played again later, the player will seek to the old playback position on
-    start. This does not happen if playback of a file is stopped in other ways.
-    For example, going to the next file in the playlist will not save the
-    position, and will start playback at beginning the next time the file is
-    played.
+``--write-watch-later``
+    Always save the current playback state on quit, and also when the
+    ``loadfile`` command is used to replace the current playlist. The options
+    that are saved is determined by ``--watch-later-options`` at the time. When
+    this file is played again later, the player will restore the options saved
+    previously. This does not happen if playback of a file is stopped in other
+    ways. For example, going to the next file in the playlist will not save
+    the state, and not restore any options the next time the file is played.
 
     This behavior is disabled by default, but is always available when quitting
     the player with Shift+Q.
+
+    The list of options that are saved is observable by
+    ``--help=watch-later-options``.
 
     See `RESUMING PLAYBACK`_.
 
