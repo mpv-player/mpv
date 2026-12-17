@@ -38,6 +38,7 @@
 #include "options.h"
 #include "m_config.h"
 #include "m_option.h"
+#include "misc/ctype.h"
 #include "common/common.h"
 #include "input/event.h"
 #include "stream/stream.h"
@@ -484,6 +485,19 @@ const struct m_sub_options filter_conf = {
 #undef OPT_BASE_STRUCT
 #define OPT_BASE_STRUCT struct MPOpts
 
+// The instance name is used in socket and pipe names.
+static OPT_STRING_VALIDATE_FUNC(validate_instance_name)
+{
+    for (const char *s = *value ? *value : ""; *s; s++) {
+        if (!mp_isalnum(*s) && !strchr("-_.", *s)) {
+            mp_err(log, "Option %.*s: only letters, digits, '-', '_' and '.' "
+                   "are allowed.\n", BSTR_P(name));
+            return M_OPT_INVALID;
+        }
+    }
+    return 0;
+}
+
 static const m_option_t mp_opts[] = {
     // handled in command line pre-parser (parse_commandline.c)
     {"v", &m_option_type_dummy_flag, M_OPT_NOCFG | M_OPT_NOPROP,
@@ -926,6 +940,9 @@ static const m_option_t mp_opts[] = {
 #ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
     {"input-ipc-server", OPT_STRING(ipc_path), .flags = M_OPT_FILE},
     {"input-ipc-client", OPT_STRING(ipc_client)},
+    {"instance-name", OPT_STRING_VALIDATE(instance_name, validate_instance_name)},
+    {"instance-action", OPT_CHOICE(instance_action,
+        {"replace", 0}, {"append", 1}, {"insert-next", 2})},
 #endif
 
     {"screenshot", OPT_SUBSTRUCT(screenshot_image_opts, screenshot_conf)},
@@ -1100,6 +1117,7 @@ static const struct MPOpts mp_default_opts = {
     .play_dir = 1,
     .media_controls = true,
     .builtin_dnd = true,
+    .instance_action = 1, // append
     .video_exts = (char *[]){
         "3g2", "3gp", "avi", "flv", "ivf", "m2ts", "m4v", "mj2", "mkv", "mov",
         "mp4", "mpeg", "mpg", "mxf", "ogv", "rmvb", "ts", "webm", "wmv", "y4m",

@@ -30,6 +30,9 @@
 #include "mpv_talloc.h"
 
 #include "misc/dispatch.h"
+#include "misc/json.h"
+#include "misc/node.h"
+#include "misc/path_utils.h"
 #include "misc/random.h"
 #include "misc/thread_pool.h"
 #include "osdep/io.h"
@@ -181,6 +184,8 @@ void mp_destroy(struct MPContext *mpctx)
 
     mp_uninit_ipc(mpctx->ipc_ctx);
     mpctx->ipc_ctx = NULL;
+    mp_uninit_ipc(mpctx->instance_ctx);
+    mpctx->instance_ctx = NULL;
 
     uninit_audio_out(mpctx);
     uninit_video_out(mpctx);
@@ -335,6 +340,60 @@ struct MPContext *mp_create(void)
     return mpctx;
 }
 
+// Return the message to send the playlist to another instance, or NULL if it
+// can't be sent.
+static char *get_instance_msg(void *ta_parent, struct MPContext *mpctx)
+{
+    static const char *const actions[] = {"replace", "append", "insert-next"};
+    struct playlist *pl = mpctx->playlist;
+
+    if (!pl->num_entries)
+        return NULL;
+
+    void *tmp = talloc_new(NULL);
+    struct mpv_node msg;
+    node_init(&msg, MPV_FORMAT_NODE_MAP, NULL);
+    talloc_steal(tmp, msg.u.list);
+    node_map_add_string(&msg, "action", actions[mpctx->opts->instance_action]);
+    struct mpv_node *files = node_map_add(&msg, "files", MPV_FORMAT_NODE_ARRAY);
+
+    char *res = NULL;
+    for (int i = 0; i < pl->num_entries; i++) {
+        const char *filename = pl->entries[i]->filename;
+        // stdin can't be passed to another process.
+        if (!strcmp(filename, "-"))
+            goto done;
+        node_array_add_string(files, mp_normalize_path(tmp, filename));
+    }
+
+    res = talloc_strdup(ta_parent, "");
+    if (json_write(&res, &msg) < 0)
+        TA_FREEP(&res);
+
+done:
+    talloc_free(tmp);
+    return res;
+}
+
+// If --instance-name is set and an instance with that name is running, send it
+// the files to play and return true. Otherwise, listen for other instances.
+static bool init_instance(struct MPContext *mpctx)
+{
+    const char *name = mpctx->opts->instance_name;
+    if (!name || !name[0])
+        return false;
+
+    char *msg = get_instance_msg(NULL, mpctx);
+    bool forwarded;
+    mpctx->instance_ctx =
+        mp_init_instance(mpctx->clients, mpctx->global, name, msg, &forwarded);
+    talloc_free(msg);
+
+    if (forwarded)
+        MP_INFO(mpctx, "Files sent to the existing instance.\n");
+    return forwarded;
+}
+
 // Finish mpctx initialization. This must be done after setting up all options.
 // Some of the initializations depend on the options, and can't be changed or
 // undone later.
@@ -414,6 +473,9 @@ int mp_initialize(struct MPContext *mpctx, char **options)
         MP_INFO(mpctx, "%s", mp_help_text);
         return 1;
     }
+
+    if (init_instance(mpctx))
+        return 1;
 
     MP_STATS(mpctx, "start init");
 

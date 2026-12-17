@@ -414,6 +414,8 @@ typedef struct MPOpts {
 
     char *ipc_path;
     char *ipc_client;
+    char *instance_name;
+    int instance_action;
 
     struct mp_resample_opts *resample_opts;
 
