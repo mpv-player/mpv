@@ -8197,7 +8197,7 @@ them.
     the case, setting this option might help. This only affects BT.1886
     content. The default of ``no`` means to use the profile values. The special
     value ``inf`` causes the BT.1886 curve to be treated as a pure power gamma
-    2.4 function.
+    2.4 function. (Only for ``--vo=gpu``)
 
 ``--icc-use-luma``
     Use ICC profile luminance value. (Only for ``--vo=gpu-next``)
