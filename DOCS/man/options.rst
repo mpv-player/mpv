@@ -3863,6 +3863,14 @@ Window
     specially, and mpv will draw on top of the desktop wallpaper and below
     desktop icons.
 
+    On macOS, the ID is interpreted as ``NSView`` (libmpv with
+    ``--gpu-context=macvk`` only). Pass the view's pointer cast to
+    ``intptr_t``; values below ``1`` use mpv's own window. mpv adds its view as
+    a subview covering the given view without creating a window or changing the
+    application's activation policy or icon. The application must keep the view
+    alive until mpv is destroyed and keep its main event loop running; blocking
+    VO calls such as ``mpv_terminate_destroy()`` on the main thread deadlock.
+
     On Android, the ID is interpreted as ``android.view.Surface``. Pass it as a
     value cast to ``intptr_t``. Use with ``--vo=mediacodec_embed`` and
     ``--hwdec=mediacodec`` for direct rendering using MediaCodec, or with

@@ -103,9 +103,11 @@ class InputHelper: NSObject {
         }
     }
 
-    @objc func processKey(event: NSEvent) -> Bool {
+    // menuKeyEquivalents: false when AppKit already offered the event to the
+    // menus, as for a key sent to an embedded view (--wid)
+    @objc func processKey(event: NSEvent, menuKeyEquivalents: Bool = true) -> Bool {
         if event.type != .keyDown && event.type != .keyUp { return false }
-        if NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false ||
+        if menuKeyEquivalents && (NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false) ||
            (event.type == .keyDown && event.isARepeat) {
            return true
         }
@@ -175,6 +177,13 @@ class InputHelper: NSObject {
         lock.withLock {
             guard let input = input else { return true }
             return mp_input_mouse_enabled(input)
+        }
+    }
+
+    func keyboardEnabled() -> Bool {
+        lock.withLock {
+            guard let input = input else { return true }
+            return mp_input_vo_keyboard_enabled(input)
         }
     }
 

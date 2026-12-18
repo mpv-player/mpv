@@ -28,7 +28,12 @@ class MacCommon: Common {
     @objc init(_ vo: UnsafeMutablePointer<vo>) {
         let log = LogHelper(mp_log_new(vo, vo.pointee.log, "mac"))
         let option = OptionHelper(vo, vo.pointee.global)
-        super.init(option, log)
+        // --wid needs a host view, which mpv's own application doesn't have
+        let wid = option.vo.WinID
+        super.init(option, log, embedded: wid > 0 && !AppHub.shared.isApplication)
+        if wid > 0 && !isEmbedded {
+            log.warning("--wid is only supported through libmpv")
+        }
         eventsLock.withLock { self.vo = vo }
         input = InputHelper(vo.pointee.input_ctx, option)
         presentation = Presentation(common: self)
@@ -44,14 +49,26 @@ class MacCommon: Common {
         eventsLock.withLock { self.vo = vo }
 
         DispatchQueue.main.sync {
-            let previousActiveApp = getActiveApp()
-            initApp()
-
-            let (screen, wr, forcePosition) = getInitProperties(vo)
             guard let layer = self.layer else {
                 log.error("Something went wrong, no MetalLayer was initialized")
                 exit(1)
             }
+
+            // --wid: render into the host's NSView; the host owns the window,
+            // the app and its activation
+            if isEmbedded {
+                if view == nil, let host = hostView() {
+                    embed(vo, layer, in: host)
+                }
+                windowDidResize()
+                updateICCProfile()
+                return
+            }
+
+            let previousActiveApp = getActiveApp()
+            initApp()
+
+            let (screen, wr, forcePosition) = getInitProperties(vo)
 
             if window == nil {
                 initView(vo, layer)
@@ -74,6 +91,29 @@ class MacCommon: Common {
         }
 
         return true
+    }
+
+    // --wid is an NSView pointer (Unmanaged.passUnretained(view).toOpaque());
+    // the host keeps it alive
+    func hostView() -> NSView? {
+        let wid = option.vo.WinID
+        guard wid > 0, let ptr = UnsafeRawPointer(bitPattern: Int(wid)) else { return nil }
+        return Unmanaged<NSView>.fromOpaque(ptr).takeUnretainedValue()
+    }
+
+    func embed(_ vo: UnsafeMutablePointer<vo>, _ layer: MetalLayer, in host: NSView) {
+        initView(vo, layer, frame: host.bounds)
+        guard let view = self.view else { return }
+        host.addSubview(view)
+        updateEmbeddedState()
+    }
+
+    // pixel size of the window, or of the host view while embedded
+    @objc var framePixelSize: CGSize {
+        if isEmbedded {
+            return embeddedLock.withLock { embedded.size }
+        }
+        return window?.framePixel.size ?? .zero
     }
 
     @objc func uninit(_ vo: UnsafeMutablePointer<vo>) {
@@ -111,6 +151,11 @@ class MacCommon: Common {
     }
 
     @objc func isVisible() -> Bool {
+        if isEmbedded {
+            let state = embeddedLock.withLock { embedded }
+            let hasSize = state.size.width >= 1 && state.size.height >= 1
+            return hasSize && (state.visible || option.vo.force_render)
+        }
         return window?.occlusionState.contains(.visible) ?? false ||
                option.vo.force_render ||
                needsInitialDraw
@@ -118,6 +163,7 @@ class MacCommon: Common {
 
     @objc func update(alpha: Bool) {
         layer?.wantsAlpha = alpha
+        if isEmbedded { return }
         DispatchQueue.main.sync {
             window?.isOpaque = !alpha
             window?.backgroundColor = alpha ? NSColor.clear : nil
@@ -168,6 +214,11 @@ class MacCommon: Common {
     }
 
     override func windowDidResize() {
+        if isEmbedded {
+            // a host view without a size yet is resized once it has one
+            let size = updateEmbeddedState().size
+            if size.width < 1 || size.height < 1 { return }
+        }
         flagEvents(VO_EVENT_RESIZE | VO_EVENT_EXPOSE)
     }
 
@@ -176,7 +227,7 @@ class MacCommon: Common {
     }
 
     override func windowDidChangeBackingProperties() {
-        layer?.contentsScale = window?.backingScaleFactor ?? 1
+        layer?.contentsScale = (isEmbedded ? view?.window : window)?.backingScaleFactor ?? 1
         windowDidResize()
     }
 

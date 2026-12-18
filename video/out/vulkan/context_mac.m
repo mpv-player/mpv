@@ -110,14 +110,10 @@ error:
     return false;
 }
 
-static bool resize(struct ra_ctx *ctx)
+static bool resize(struct ra_ctx *ctx, CGSize size)
 {
-    struct priv *p = ctx->priv;
-
-    if (!p->vo_mac.window) {
+    if (size.width < 1 || size.height < 1)
         return false;
-    }
-    CGSize size = p->vo_mac.window.framePixel.size;
 
     return ra_vk_ctx_resize(ctx, (int)size.width, (int)size.height);
 }
@@ -139,8 +135,14 @@ static int mac_vk_control(struct ra_ctx *ctx, int *events, int request, void *ar
     int ret = [p->vo_mac control:ctx->vo events:events request:request data:arg];
 
     if (*events & VO_EVENT_RESIZE) {
-        if (!resize(ctx))
+        CGSize size = p->vo_mac.framePixelSize;
+        // an embedded view (--wid) can be empty for a while; it is resized
+        // once it has a size again
+        if (p->vo_mac.isEmbedded && (size.width < 1 || size.height < 1)) {
+            *events &= ~VO_EVENT_RESIZE;
+        } else if (!resize(ctx, size)) {
             return VO_ERROR;
+        }
     }
 
     return ret;

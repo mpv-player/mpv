@@ -44,15 +44,29 @@ class Common: NSObject {
     var appNotificationObservers: [NSObjectProtocol] = []
 
     var cursorVisibilityWanted: Bool = true
+    var cursorHidden: Bool = false
     var needsInitialDraw: Bool = true
+
+    // --wid: mpv's view is a subview of the host's NSView, without a window of
+    // its own. The host view's state is read on the main thread and kept here
+    // for the VO thread.
+    @objc let isEmbedded: Bool
+    struct EmbeddedState {
+        var size: CGSize = .zero
+        var screen: NSScreen?
+        var visible: Bool = false
+    }
+    let embeddedLock = NSLock()
+    var embedded = EmbeddedState()
 
     var title: String = "mpv" {
         didSet { if let window = window { window.title = title } }
     }
 
-    init(_ option: OptionHelper, _ log: LogHelper) {
+    init(_ option: OptionHelper, _ log: LogHelper, embedded: Bool = false) {
         self.option = option
         self.log = log
+        self.isEmbedded = embedded
     }
 
     func initMisc(_ vo: UnsafeMutablePointer<vo>) {
@@ -121,8 +135,8 @@ class Common: NSObject {
         }
     }
 
-    func initView(_ vo: UnsafeMutablePointer<vo>, _ layer: CALayer) {
-        let (_, wr, _) = getInitProperties(vo)
+    func initView(_ vo: UnsafeMutablePointer<vo>, _ layer: CALayer, frame: NSRect? = nil) {
+        let wr = frame ?? getInitProperties(vo).1
 
         view = View(frame: wr, common: self)
         guard let view = self.view else {
@@ -189,7 +203,7 @@ class Common: NSObject {
     }
 
     func updateDisplaylink() {
-        guard let screen = window?.screen, let link = self.link else {
+        guard let screen = (isEmbedded ? view?.window : window)?.screen, let link = self.link else {
             log.warning("Couldn't update DisplayLink, no Screen or DisplayLink available")
             return
         }
@@ -314,7 +328,8 @@ class Common: NSObject {
     var reconfigureCallback: CGDisplayReconfigurationCallBack = { (display, flags, userInfo) in
         if flags.contains(.setModeFlag) {
             let com = unsafeBitCast(userInfo, to: Common.self)
-            let displayID = com.window?.screen?.displayID ?? display
+            let screen = com.isEmbedded ? com.getCurrentScreen() : com.window?.screen
+            let displayID = screen?.displayID ?? display
 
             if displayID == display {
                 com.log.verbose("Detected display mode change, updating screen refresh rate")
@@ -370,7 +385,11 @@ class Common: NSObject {
     }
 
     func setCursorVisibility(_ visible: Bool) {
-        NSCursor.setHiddenUntilMouseMoves(!visible && (view?.canHideCursor() ?? false))
+        let hide = !visible && (view?.canHideCursor() ?? false)
+        // embedded, only undo our own hiding: the host may hide the cursor too
+        if isEmbedded && !hide && !cursorHidden { return }
+        cursorHidden = hide
+        NSCursor.setHiddenUntilMouseMoves(hide)
     }
 
     func updateICCProfile() {
@@ -405,6 +424,9 @@ class Common: NSObject {
     }
 
     func getCurrentScreen() -> NSScreen? {
+        if isEmbedded {
+            return embeddedLock.withLock { embedded.screen } ?? NSScreen.main
+        }
          return window != nil ? window?.screen :
                                     getTargetScreen(forFullscreen: false) ??
                                     NSScreen.main
@@ -493,6 +515,19 @@ class Common: NSObject {
     func windowDidResize() {}
     func windowDidChangeOcclusionState() {}
 
+    // main thread only
+    @discardableResult
+    func updateEmbeddedState() -> EmbeddedState {
+        guard isEmbedded, let view = view else { return EmbeddedState() }
+        let size = view.convertToBacking(view.bounds).size
+        let shown = view.window?.occlusionState.contains(.visible) ?? false
+        let hasSize = size.width >= 1 && size.height >= 1
+        let visible = shown && hasSize && !view.isHiddenOrHasHiddenAncestor
+        let state = EmbeddedState(size: size, screen: view.window?.screen, visible: visible)
+        embeddedLock.withLock { embedded = state }
+        return state
+    }
+
     @objc func control(_ vo: UnsafeMutablePointer<vo>,
                        events: UnsafeMutablePointer<Int32>,
                        request: UInt32,
@@ -543,6 +578,7 @@ class Common: NSObject {
                      TypeHelper.toPointer(&option.voPtr.pointee.autofit_smaller),
                      TypeHelper.toPointer(&option.voPtr.pointee.autofit_larger):
                     DispatchQueue.main.async {
+                        if self.window == nil { return }
                         let (_, wr, forcePosition) = self.getInitProperties(vo)
                         forcePosition ? self.window?.updateFrame(wr) : self.window?.updateSize(wr.size)
                     }
@@ -604,6 +640,7 @@ class Common: NSObject {
             }
             return VO_NOTIMPL
         case VOCTRL_GET_UNFS_WINDOW_SIZE:
+            if isEmbedded { return VO_FALSE }
             let sizeData = data!.assumingMemoryBound(to: Int32.self)
             let size = UnsafeMutableBufferPointer(start: sizeData, count: 2)
             let rect = (Bool(option.vo.hidpi_window_scale) ? window?.unfsContentFrame
@@ -613,6 +650,7 @@ class Common: NSObject {
             size[1] = Int32(rect.size.height)
             return VO_TRUE
         case VOCTRL_SET_UNFS_WINDOW_SIZE:
+            if isEmbedded { return VO_FALSE }
             let sizeData = data!.assumingMemoryBound(to: Int32.self)
             let size = UnsafeBufferPointer(start: sizeData, count: 2)
             var rect = NSRect(x: 0, y: 0, width: CGFloat(size[0]), height: CGFloat(size[1]))

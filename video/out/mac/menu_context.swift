@@ -39,7 +39,7 @@ class MenuContext: Menu {
 
     func show() {
         DispatchQueue.main.async {
-            guard let view = self.common.view, let window = self.common.window else { return }
+            guard let view = self.common.view, let window = view.window else { return }
 
             let pt = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             self.input.put(key: MP_INPUT_RELEASE_ALL)
