@@ -99,6 +99,8 @@ struct vo_x11_state {
                                // takes effect when the window is focused)
     bool mouse_cursor_set; // whether the cursor is *currently* *hidden*
     bool has_focus;
+    int64_t focus_gained_time; // mp_time_ns() of the last FocusIn
+    bool activating_click_held; // whether the click that activated the window is held down
     long orig_layer;
 
     // Current actual window position (updated on window move/resize events).

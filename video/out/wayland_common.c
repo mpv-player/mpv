@@ -402,6 +402,17 @@ static void pointer_handle_motion(void *data, struct wl_pointer *pointer,
     wl->toplevel_configured = false;
 }
 
+// There is no way to tell which click activated the window. Consider a click
+// activating if the window isn't activated when it is pressed, in case the
+// compositor activates it afterwards, or if it was activated shortly before.
+// Only rely on the activated state if the compositor ever sent it.
+static bool is_activating_click(struct vo_wayland_state *wl)
+{
+    if (!wl->activated)
+        return wl->activated_time;
+    return mp_time_ns() - wl->activated_time < MP_TIME_MS_TO_NS(100);
+}
+
 static void pointer_handle_button(void *data, struct wl_pointer *wl_pointer,
                                   uint32_t serial, uint32_t time, uint32_t button,
                                   uint32_t state)
@@ -452,8 +463,24 @@ static void pointer_handle_button(void *data, struct wl_pointer *wl_pointer,
         wl->last_button_seat = NULL;
     }
 
-    if (button)
-        mp_input_put_key(wl->vo->input_ctx, button | state | s->mpmod);
+    if (!button)
+        return;
+
+    int code = button | state | s->mpmod;
+    bool activating_click = false;
+    if (button == MP_MBTN_LEFT) {
+        if (state == MP_KEY_STATE_DOWN)
+            wl->activating_click_held = is_activating_click(wl);
+        activating_click = wl->activating_click_held;
+        if (state == MP_KEY_STATE_UP)
+            wl->activating_click_held = false;
+    }
+
+    if (activating_click) {
+        mp_input_put_activating_click(wl->vo->input_ctx, code);
+    } else {
+        mp_input_put_key(wl->vo->input_ctx, code);
+    }
 }
 
 static void pointer_handle_axis(void *data, struct wl_pointer *wl_pointer,
@@ -1918,6 +1945,7 @@ static void apply_toplevel_config(struct vo_wayland_state *wl)
         guess_focus(wl);
         /* Just force a redraw to be on the safe side. */
         if (wl->activated) {
+            wl->activated_time = mp_time_ns();
             wl->hidden = false;
             wl->pending_vo_events |= VO_EVENT_EXPOSE;
         }

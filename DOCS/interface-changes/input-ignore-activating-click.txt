@@ -1,0 +1,1 @@
+add `--input-ignore-activating-click` option

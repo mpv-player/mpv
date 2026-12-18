@@ -94,6 +94,8 @@ struct vo_wayland_state {
     /* State */
     struct vo_wayland_toplevel_pending_state pending_state;
     bool activated;
+    int64_t activated_time; // mp_time_ns() of the last activation
+    bool activating_click_held; // whether the click that activated the window is held down
     bool focused;
     bool frame_wait;
     bool geometry_configured;

@@ -395,7 +395,8 @@ Mouse Control
 -------------
 
 Left click
-    Toggle play/pause.
+    Toggle play/pause. Clicking an unfocused window just focuses it (see
+    ``--input-ignore-activating-click``).
 
 Ctrl+left click
     Pan while holding the button, keeping the clicked part of the video under
