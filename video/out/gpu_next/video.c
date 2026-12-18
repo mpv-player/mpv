@@ -1027,6 +1027,13 @@ static pl_icc_object get_image_icc(struct mppl_video *p, const struct pl_icc_pro
     return p->image_icc;
 }
 
+static bool image_icc_srgb(struct mppl_video *p, const struct mp_image *mpi)
+{
+    struct pl_icc_profile profile = get_image_profile(p, mpi);
+    pl_icc_object icc = get_image_icc(p, &profile);
+    return icc && icc->csp.transfer == PL_COLOR_TRC_SRGB;
+}
+
 static struct pl_color_space get_image_csp(struct mppl_video *p, const struct mp_image *mpi)
 {
     struct pl_color_space csp = mpi->params.color;
@@ -1740,6 +1747,8 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
         // sRGB reference display is pure 2.2 power function, see IEC 61966-2-1-1999.
         if (opts->treat_srgb_as_power22 & 2)
             target.color.transfer = PL_COLOR_TRC_GAMMA22;
+        if (opts->treat_srgb_as_power22 & 4 && frame->current && image_icc_srgb(p, frame->current))
+            target.color.transfer = PL_COLOR_TRC_SRGB;
 
         // TODO: Vulkan on Wayland currently interprets VK_COLOR_SPACE_SRGB_NONLINEAR_KHR
         // in ambiguous way, depending if compositor advertises sRGB support.
