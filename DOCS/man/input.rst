@@ -513,7 +513,7 @@ Playlist Manipulation
     Go to the first of the previous entries on the playlist with a different
     ``playlist-path``.
 
-``playlist-play-index <integer|current|none> [preserve-options]``]
+``playlist-play-index <integer|current|none> [<preserve-options>]``
     Start (or restart) playback of the given playlist index. In addition to the
     0-based playlist entry index, it supports the following values:
 
@@ -521,7 +521,7 @@ Playlist Manipulation
         The current playlist entry (as in ``playlist-current-pos``) will be
         played again (unload and reload). If none is set, playback is stopped.
         (In corner cases, ``playlist-current-pos`` can point to a playlist entry
-        even if playback is currently inactive,
+        even if playback is currently inactive.)
 
     <none>
         Playback is stopped. If idle mode (``--idle``) is enabled, the player
