@@ -134,6 +134,17 @@ local function format_flags(track)
     return " [" .. flags:sub(1, -2) .. "]"
 end
 
+-- track.selected is true for both the primary and the secondary subtitle, which
+-- is fine for display purposes. But when toggling, only deselect the track if it
+-- is selected in the slot being changed, which main-selection tells us.
+local function is_selected_in_slot(track, property)
+    if track.type == "sub" then
+        return track["main-selection"] == (property == "secondary-sid" and 1 or 0)
+    end
+
+    return track.selected
+end
+
 local function format_track(track)
     local bitrate = track["demux-bitrate"] or track["hls-bitrate"]
 
@@ -181,7 +192,8 @@ mp.add_key_binding(nil, "select-track", function (t)
             submit = function (id)
                 local track = mp.get_property_native("track-list/" .. id - 1)
                 if track then
-                    mp.set_property(track.type, track.selected and "no" or track.id)
+                    mp.set_property(track.type,
+                                    is_selected_in_slot(track) and "no" or track.id)
                 end
                 if keep_open then
                     open(id)
@@ -220,7 +232,8 @@ local function select_track(property, type, prompt, warning, keep_open)
             default_item = default_item,
             keep_open = keep_open,
             submit = function (id)
-                mp.set_property(property, tracks[id].selected and "no" or tracks[id].id)
+                mp.set_property(property, is_selected_in_slot(tracks[id], property)
+                                          and "no" or tracks[id].id)
                 if keep_open then
                     open(id)
                 end
@@ -1107,8 +1120,10 @@ local function tracks(property, track_type)
             }
 
             if track.selected then
-                items[#items].cmd = "set " .. (property or track.type) .. " no"
                 items[#items].state = {"checked"}
+                if is_selected_in_slot(track, property) then
+                    items[#items].cmd = "set " .. (property or track.type) .. " no"
+                end
             end
         end
     end
