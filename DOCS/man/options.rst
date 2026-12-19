@@ -8133,6 +8133,16 @@ them.
     Needs LittleCMS 2 support compiled in. This option overrides the
     ``--target-prim``, ``--target-trc`` and ``--icc-profile-auto`` options.
 
+    .. note::
+        With a display ICC profile (this option or ``--icc-profile-auto``) the
+        output is in the colorspace of the display. A system that color manages
+        the window converts it again, from the colorspace of the window (see
+        ``--target-colorspace-hint``). The colors are only right if that is the
+        colorspace of the display, which mpv cannot ensure on every platform.
+        Don't mix display ICC profiles with system color management, unless you
+        know what you are doing and ensure that swapchain colorspace matches the
+        display profile.
+
 ``--icc-profile-auto``
     Automatically select the ICC display profile currently specified by the
     display settings of the operating system.
