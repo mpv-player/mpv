@@ -7549,7 +7549,9 @@ them.
     ``--target-*`` options override the metadata in both modes.
 
     .. note::
-        The ICC profile always takes precedence over any metadata.
+        The display ICC profile always takes precedence over any metadata.
+        An ICC profile embedded in the file takes the place of its color tags
+        (see ``--use-embedded-icc-profile``).
 
     .. note::
         It is highly recommended to use ``--target-colorspace-hint=<auto|yes>``
@@ -7825,7 +7827,8 @@ them.
 
     ``auto`` behaves like ``both``, with possible platform-specific adjustments
     to ensure a consistent appearance. Depending on the platform, the sRGB EOTF
-    used by the system compositor may differ.
+    used by the system compositor may differ. With a display ICC profile that
+    has the piecewise sRGB curve, sRGB input is linearized with that curve too.
 
     The default is ``auto``. (Only for ``--vo=gpu-next``)
 
@@ -8126,15 +8129,27 @@ them.
     (``--vo=gpu-next`` only)
 
 ``--use-embedded-icc-profile``
-    Load the embedded ICC profile contained in media files such as PNG images.
-    (Default: yes). Note that this option only works when also using a display
-    ICC profile (``--icc-profile`` or ``--icc-profile-auto``), and also
-    requires LittleCMS 2 support.
+    Use the ICC profile embedded in media files such as PNG images as their
+    colorspace, in place of the color tags (Default: yes). Requires LittleCMS 2
+    support.
+
+    With ``--vo=gpu``, this only works when also using a display ICC profile
+    (``--icc-profile`` or ``--icc-profile-auto``).
 
 ``--icc-profile=<file>``
     Load an ICC profile and use it to transform video RGB to screen output.
     Needs LittleCMS 2 support compiled in. This option overrides the
     ``--target-prim``, ``--target-trc`` and ``--icc-profile-auto`` options.
+
+    .. note::
+        With a display ICC profile (this option or ``--icc-profile-auto``) the
+        output is in the colorspace of the display. A system that color manages
+        the window converts it again, from the colorspace of the window (see
+        ``--target-colorspace-hint``). The colors are only right if that is the
+        colorspace of the display, which mpv cannot ensure on every platform.
+        Don't mix display ICC profiles with system color management, unless you
+        know what you are doing and ensure that swapchain colorspace matches the
+        display profile.
 
 ``--icc-profile-auto``
     Automatically select the ICC display profile currently specified by the
@@ -8192,7 +8207,7 @@ them.
     the case, setting this option might help. This only affects BT.1886
     content. The default of ``no`` means to use the profile values. The special
     value ``inf`` causes the BT.1886 curve to be treated as a pure power gamma
-    2.4 function.
+    2.4 function. (Only for ``--vo=gpu``)
 
 ``--icc-use-luma``
     Use ICC profile luminance value. (Only for ``--vo=gpu-next``)
