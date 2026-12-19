@@ -706,3 +706,52 @@ Available video output drivers are:
     You may need to use ``--profile=sw-fast`` to get decent performance.
 
     .. note:: This is a fallback only, and should not be normally used.
+
+``avfoundation`` (macOS only)
+    Presents ``IMGFMT_VIDEOTOOLBOX`` frames (VideoToolbox hardware decoding,
+    ``--hwdec=videotoolbox``) through an ``AVSampleBufferDisplayLayer``. The
+    driver accepts VideoToolbox frames only and registers the VideoToolbox
+    hardware decoding device itself. It is never selected automatically; it
+    must be requested with ``--vo=avfoundation``. It has no options of its own.
+
+    On the direct path the decoded frame's ``IOSurface`` is wrapped and handed
+    to the system without mpv copying pixels, with the frame's mastering
+    display and content light level metadata attached when present. Frames
+    are queued for immediate display, so presentation timing comes from mpv
+    rather than from the sample timestamps. Crop, aspect and rotation geometry
+    is applied by mpv as for other video outputs, but the shader, scaler and
+    colour management options of ``--vo=gpu`` and ``--vo=gpu-next`` do not
+    apply, and the OSD is drawn as a separate layer. When built against the
+    macOS 26 SDK or later, the layer asks for the high dynamic range mode on
+    macOS 26 or later.
+
+    When mpv is built with libplacebo, Dolby Vision Profile 5 frames can
+    additionally be reconstructed to a BT.2020 PQ signal on the GPU and
+    presented as HDR instead. This is attempted only when the decoder produced
+    the frame natively as Profile 5 including its RPU metadata, which needs an
+    FFmpeg build that decodes Dolby Vision Profile 5 natively through
+    VideoToolbox (a companion FFmpeg change; without it the RPU metadata never
+    reaches the hardware decoder and nothing is reconstructed); when the Mac
+    model is one hard-coded identifier (``hw.model`` ``Mac17,4``); when the
+    window is on the built-in display, which reports a reference EDR headroom
+    of 0 and a potential EDR headroom of about 2.0 (within 0.01), read at the
+    time of the decision and independent of the transient current headroom;
+    and when the stream's mastering maximum is 1000 nit in PQ
+    (``source_max_pq`` 3079).
+
+    In every other case the original VideoToolbox frame is passed through;
+    whether such a frame is shown as Dolby Vision depends on the decoder
+    contract. The reconstructed signal is PQ; this path does not implement
+    Dolby target-display mapping or display trims. The system handles PQ
+    display adaptation. If metadata disappears after reconstruction becomes
+    active, the mastering bound is outside the supported value, the decoder's
+    native RPU attachment is missing, or conversion fails, reconstruction is
+    disabled until the next reconfiguration. Pool pressure falls back to the
+    decoded frame for that frame only.
+
+    .. note::
+
+        The model identifier, mastering bound and display condition are
+        hard-coded limits chosen for what has been tested, not a general
+        policy. The evidence is a headless decoder, converter and buffer test
+        on one host; it did not exercise the onscreen display selection.
