@@ -185,6 +185,14 @@ struct vo_chain {
     bool underrun_signaled;
 };
 
+#define AO_SPEED_HIST_MAX 256
+
+struct ao_speed_seg {
+    double wall;
+    double speed;
+    double base_speed;
+};
+
 // Like vo_chain, for audio.
 struct ao_chain {
     struct mp_log *log;
@@ -193,6 +201,7 @@ struct ao_chain {
     bool spdif_passthrough, spdif_failed;
 
     struct mp_output_chain *filter;
+    struct mp_filter *rewind_filter;
 
     struct ao *ao;
     struct mp_async_queue *ao_queue;
@@ -202,6 +211,23 @@ struct ao_chain {
 
     bool out_eof;
     double last_out_pts;
+    double last_playing_pts;
+    bool has_valid_pts;
+
+    // Speed-change software-queue splice state.
+    double splice_clip_pts;
+    struct mp_aframe *splice_fade;
+    int splice_fade_pos;
+    int64_t gapless_prev_samples;
+    uint64_t gapless_start_consumed;
+    uint64_t gapless_reset_gen;
+
+    // Tail-anchored history of (wall_duration, effective_speed, base_speed)
+    // segments written to the AO queue.
+    struct ao_speed_seg speed_hist[AO_SPEED_HIST_MAX];
+    int speed_hist_head;
+    int speed_hist_count;
+    double speed_hist_wall;
 
     double start_pts;
     bool start_pts_known;
@@ -521,10 +547,15 @@ void uninit_audio_decoder(struct MPContext *mpctx);
 void reinit_audio_decoder(struct MPContext *mpctx);
 int reinit_audio_filters(struct MPContext *mpctx);
 double playing_audio_pts(struct MPContext *mpctx);
+double playing_audio_pts_at(struct MPContext *mpctx, double wall_offset);
+double audio_media_to_wall(struct MPContext *mpctx, double media);
+double audio_speed_at_media(struct MPContext *mpctx, double media);
+double audio_playing_base_speed_at(struct MPContext *mpctx, double wall_offset);
 void fill_audio_out_buffers(struct MPContext *mpctx);
 double written_audio_pts(struct MPContext *mpctx);
 void clear_audio_output_buffers(struct MPContext *mpctx);
 void update_playback_speed(struct MPContext *mpctx);
+void audio_change_playback_speed(struct MPContext *mpctx);
 void uninit_audio_out(struct MPContext *mpctx);
 void uninit_audio_chain(struct MPContext *mpctx);
 void reinit_audio_chain_src(struct MPContext *mpctx, struct track *track);
