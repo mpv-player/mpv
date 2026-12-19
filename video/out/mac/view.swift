@@ -24,9 +24,12 @@ class View: NSView, CALayerDelegate {
     var tracker: NSTrackingArea?
     var hasMouseDown: Bool = false
     var lastMouseDownEvent: NSEvent?
+    var hostWindowObservers: [NSObjectProtocol] = []
 
     override var isFlipped: Bool { return true }
-    override var acceptsFirstResponder: Bool { return true }
+    override var acceptsFirstResponder: Bool {
+        return !common.isEmbedded || (input?.keyboardEnabled() ?? true)
+    }
 
     override var isOpaque: Bool {
         if let metalLayer = layer as? CAMetalLayer {
@@ -42,11 +45,119 @@ class View: NSView, CALayerDelegate {
         autoresizingMask = [.width, .height]
         wantsBestResolutionOpenGLSurface = true
         wantsExtendedDynamicRangeOpenGLSurface = true
-        registerForDraggedTypes([ .fileURL, .URL, .string ])
+        // embedded, drops belong to the host
+        if !common.isEmbedded {
+            registerForDraggedTypes([ .fileURL, .URL, .string ])
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        hostWindowObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    // embedded (--wid): mouse input follows --input-cursor, keyboard input
+    // --input-vo-keyboard, and what mpv doesn't take goes on to the host
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if common.isEmbedded && !(input?.mouseEnabled() ?? true) { return nil }
+        return super.hitTest(point)
+    }
+
+    // the host's application doesn't route keys to mpv, so they arrive here as
+    // first responder, after AppKit offered them to the host's menus
+    override func keyDown(with event: NSEvent) {
+        if !common.isEmbedded || !processKey(event) { super.keyDown(with: event) }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if !common.isEmbedded || !processKey(event) { super.keyUp(with: event) }
+    }
+
+    func processKey(_ event: NSEvent) -> Bool {
+        guard let input = input, input.keyboardEnabled() else { return false }
+        return input.processKey(event: event, menuKeyEquivalents: false)
+    }
+
+    // embedded there is no window delegate, so follow the view and its window
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if common.isEmbedded { common.windowDidResize() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if !common.isEmbedded { return }
+        common.windowDidChangeBackingProperties()
+        common.flagEvents(VO_EVENT_DPI)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        if !common.isEmbedded { return }
+        common.updateEmbeddedState()
+        common.setCursorVisibility(true)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if !common.isEmbedded { return }
+        if common.updateEmbeddedState().visible {
+            common.windowDidChangeOcclusionState()
+            common.updateCursorVisibility()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        hostWindowObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        hostWindowObservers.removeAll()
+        if !common.isEmbedded { return }
+        common.updateEmbeddedState()
+        // detached from the host's window, mpv doesn't draw
+        guard let host = window else {
+            common.setCursorVisibility(true)
+            return
+        }
+
+        observe(NSWindow.didChangeScreenNotification, of: host) { view in
+            view.common.updateEmbeddedState()
+            view.common.updateDisplaylink()
+            view.common.windowDidChangeScreen()
+        }
+        observe(NSWindow.didChangeScreenProfileNotification, of: host) { view in
+            view.common.updateEmbeddedState()
+            view.common.windowDidChangeScreenProfile()
+        }
+        observe(NSWindow.didChangeOcclusionStateNotification, of: host) { view in
+            if view.common.updateEmbeddedState().visible {
+                view.common.windowDidChangeOcclusionState()
+                view.common.updateCursorVisibility()
+            }
+        }
+        observe(NSWindow.didBecomeKeyNotification, of: host) { view in
+            view.common.updateCursorVisibility()
+        }
+        observe(NSWindow.didResignKeyNotification, of: host) { view in
+            // the view stays first responder, so a held key never sees its key up
+            view.input?.put(key: MP_INPUT_RELEASE_ALL)
+            view.common.setCursorVisibility(true)
+        }
+
+        common.updateDisplaylink()
+        common.windowDidChangeBackingProperties()
+        common.flagEvents(VO_EVENT_DPI)
+        common.updateICCProfile()
+    }
+
+    func observe(_ name: Notification.Name, of host: NSWindow, _ action: @escaping (View) -> Void) {
+        let observer = NotificationCenter.default.addObserver(forName: name, object: host,
+                                                              queue: .main) { [weak self] _ in
+            if let view = self { action(view) }
+        }
+        hostWindowObservers.append(observer)
     }
 
     override func updateTrackingAreas() {
@@ -60,7 +171,7 @@ class View: NSView, CALayerDelegate {
         // here tracker is guaranteed to be none-nil
         addTrackingArea(tracker!)
 
-        if containsMouseLocation() {
+        if containsMouseLocation() && (!common.isEmbedded || input?.mouseEnabled() ?? true) {
             input?.put(key: SWIFT_KEY_MOUSE_LEAVE)
         }
     }
@@ -105,6 +216,10 @@ class View: NSView, CALayerDelegate {
     }
 
     override func resignFirstResponder() -> Bool {
+        // embedded, the host can take the focus while a key is held down
+        if common.isEmbedded {
+            input?.put(key: MP_INPUT_RELEASE_ALL)
+        }
         return true
     }
 
@@ -165,6 +280,11 @@ class View: NSView, CALayerDelegate {
     }
 
     override func magnify(with event: NSEvent) {
+        // pinching scales mpv's own window; the host's window is the host's
+        if common.isEmbedded {
+            super.magnify(with: event)
+            return
+        }
         common.window?.isAnimating = event.phase != .ended
         event.phase == .ended ? common.windowDidEndLiveResize() : common.windowWillStartLiveResize()
         common.window?.addWindowScale(Double(event.magnification))
@@ -185,6 +305,11 @@ class View: NSView, CALayerDelegate {
     }
 
     func containsMouseLocation() -> Bool {
+        if common.isEmbedded {
+            guard let host = window else { return false }
+            return visibleRect.contains(convert(host.mouseLocationOutsideOfEventStream, from: nil))
+        }
+
         var topMargin: CGFloat = 0.0
         let menuBarHeight = NSApp.mainMenu?.menuBarHeight ?? 23.0
 
@@ -210,7 +335,8 @@ class View: NSView, CALayerDelegate {
     }
 
     func canHideCursor() -> Bool {
-        guard let window = common.window else { return false }
+        if common.isEmbedded && !(input?.mouseEnabled() ?? true) { return false }
+        guard let window = common.isEmbedded ? self.window : common.window else { return false }
         return !hasMouseDown && containsMouseLocation() && window.isKeyWindow
     }
 }
