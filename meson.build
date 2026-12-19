@@ -1694,7 +1694,8 @@ if features['macos-cocoa-cb']
                            'video/out/mac/gl_layer.swift')
 endif
 if features['cocoa'] and features['vulkan'] and features['swift']
-    swift_sources += files('video/out/mac_common.swift',
+    swift_sources += files('osdep/mac/display_info.swift',
+                           'video/out/mac_common.swift',
                            'video/out/mac/metal_layer.swift')
     sources += files('video/out/vulkan/context_mac.m')
 endif
