@@ -40,21 +40,6 @@ void gl_transform_ortho_fbo(struct gl_transform *t, const struct ra_fbo *fbo)
     gl_transform_ortho(t, 0, fbo->tex->params.w, 0, fbo->tex->params.h * y_dir);
 }
 
-double gl_video_scale_ambient_lux(float lmin, float lmax,
-                                  float rmin, float rmax, double lux)
-{
-    mp_assert(lmax > lmin);
-
-    double num = (rmax - rmin) * (log10(lux) - log10(lmin));
-    double den = log10(lmax) - log10(lmin);
-    double result = num / den + rmin;
-
-    // clamp the result
-    float max = MPMAX(rmax, rmin);
-    float min = MPMIN(rmax, rmin);
-    return MPMAX(MPMIN(result, max), min);
-}
-
 bool gpu_get_auto_param(const struct mp_image *mpi, struct bstr name, double *out)
 {
     const struct mp_image_params *params = &mpi->params;
