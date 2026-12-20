@@ -156,6 +156,10 @@ if get_option('libmpv')
                      include_directories: incdir, dependencies: libmpv_dep)
     test('libmpv-test-options', exe, suite: 'libmpv')
 
+    exe = executable('libmpv-test-playlist', 'libmpv_test_playlist.c',
+                     include_directories: incdir, dependencies: libmpv_dep)
+    test('libmpv-test-playlist', exe, suite: 'libmpv')
+
     exe = executable('libmpv-test-aes-ctr', 'libmpv_test_aes_ctr.c',
                      include_directories: incdir,
                      dependencies: [libmpv_dep, libavutil])

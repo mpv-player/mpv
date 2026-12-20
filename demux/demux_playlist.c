@@ -244,6 +244,24 @@ static bool maybe_text(bstr d)
     return true;
 }
 
+// The title of an "#EXTINF:<duration>[ <key>="<value>" ...],<title>" line,
+// with the "#EXTINF:" removed. Values of the attributes that IPTV playlists
+// put before the comma can contain commas themselves, so they are skipped.
+static bstr get_extinf_title(bstr line)
+{
+    bool quoted = false;
+    for (int n = 0; n < line.len; n++) {
+        if (line.start[n] == '"') {
+            quoted = !quoted;
+        } else if (line.start[n] == ',' && !quoted) {
+            return bstr_cut(line, n + 1);
+        }
+    }
+    // Unbalanced quotes: use the first comma
+    bstr left, title;
+    return bstr_split_tok(line, ",", &left, &title) ? title : (bstr){0};
+}
+
 static int parse_m3u(struct pl_parser *p)
 {
     bstr line = pl_get_line(p);
@@ -276,8 +294,8 @@ ok:
     while (line.len || !pl_eof(p)) {
         bstr line_dup = line;
         if (bstr_eatstart0(&line_dup, "#EXTINF:")) {
-            bstr duration, btitle;
-            if (bstr_split_tok(line_dup, ",", &duration, &btitle) && btitle.len) {
+            bstr btitle = get_extinf_title(line_dup);
+            if (btitle.len) {
                 talloc_free(title);
                 title = bstrto0(NULL, btitle);
             }
