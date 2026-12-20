@@ -5436,7 +5436,7 @@ libavfilter, within the system audio API resampler, or any other places).
 
 ``--audio-resample-linear=<yes|no>``
     If set then filters will be linearly interpolated between polyphase
-    entries. (default: no)
+    entries. (default: yes)
 
 ``--audio-normalize-downmix=<yes|no>``
     Enable/disable normalization if surround audio is downmixed to stereo
