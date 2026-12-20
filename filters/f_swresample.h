@@ -31,6 +31,7 @@ struct mp_resample_opts {
     .filter_size = 32,          \
     .cutoff      = 0.0,         \
     .phase_shift = 10,          \
+    .linear      = true,        \
     .normalize   = 0,           \
     .max_output_frame_size = 40,\
     }
