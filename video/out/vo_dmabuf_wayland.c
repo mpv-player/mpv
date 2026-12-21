@@ -640,6 +640,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
 
     // Reuse the solid buffer so the osd can be visible
     if (p->force_window) {
+        vo_wayland_handle_color(wl, &p->target_params);
         wp_viewport_set_source(wl->video_viewport, wl_fixed_from_int(-1),
                                wl_fixed_from_int(-1), wl_fixed_from_int(-1),
                                wl_fixed_from_int(-1));
@@ -756,6 +757,10 @@ done:
     // Restore fallback layer parameters if available.
     mp_image_params_restore_dovi_mapping(&p->target_params);
     mp_image_params_guess_csp(&p->target_params);
+    if (p->force_window) {
+        p->target_params.repr = pl_color_repr_rgb;
+        p->target_params.chroma_location = PL_CHROMA_UNKNOWN;
+    }
     // Strip metadata that is not understood anyway.
     struct pl_hdr_metadata *hdr = &p->target_params.color.hdr;
     hdr->scene_max[0] = hdr->scene_max[1] = hdr->scene_max[2] = 0;
