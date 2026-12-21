@@ -160,6 +160,8 @@ struct osd_style_opts {
     struct m_color color;
     struct m_color outline_color;
     struct m_color back_color;
+    bool back_rounded;
+    float back_radius;
     int border_style;
     float outline_size;
     float shadow_offset;
