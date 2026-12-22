@@ -59,6 +59,9 @@ static const char * const builtin_lua_scripts[][2] = {
     {"mp.assdraw",
 #   include "player/lua/assdraw.lua.inc"
     },
+    {"mp.osc_logo",
+#   include "player/lua/osc_logo.lua.inc"
+    },
     {"mp.fzy",
 #   include "player/lua/fzy.lua.inc"
     },
