@@ -178,6 +178,13 @@ class InputHelper: NSObject {
         }
     }
 
+    func keyboardEnabled() -> Bool {
+        lock.withLock {
+            guard let input = input else { return true }
+            return mp_input_vo_keyboard_enabled(input)
+        }
+    }
+
     func setMouse(position: NSPoint) {
         if !mouseEnabled() { return }
         lock.withLock {

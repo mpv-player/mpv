@@ -77,7 +77,13 @@ static bool mac_vk_init(struct ra_ctx *ctx)
     if (!mpvk_init(vk, ctx, VK_EXT_METAL_SURFACE_EXTENSION_NAME))
         goto error;
 
-    p->vo_mac = [[MacCommon alloc] init:ctx->vo];
+    bool embed = ctx->vo->opts->WinID > 0;
+    if (embed && [AppHub shared].isApplication) {
+        MP_WARN(ctx, "--wid is only supported through libmpv\n");
+        embed = false;
+    }
+
+    p->vo_mac = embed ? [[EmbeddedCommon alloc] init:ctx->vo] : [[MacCommon alloc] init:ctx->vo];
     if (!p->vo_mac)
         goto error;
 
@@ -116,10 +122,11 @@ static bool resize(struct ra_ctx *ctx)
 {
     struct priv *p = ctx->priv;
 
-    if (!p->vo_mac.window) {
+    CGSize size = p->vo_mac.framePixelSize;
+
+    if (size.width < 1 || size.height < 1) {
         return false;
     }
-    CGSize size = p->vo_mac.window.framePixel.size;
 
     return ra_vk_ctx_resize(ctx, (int)size.width, (int)size.height);
 }
