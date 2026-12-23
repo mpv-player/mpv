@@ -83,6 +83,9 @@ const struct m_obj_list af_obj_list = {
 
 const struct mp_user_filter_entry *vf_list[] = {
     &vf_format,
+#if HAVE_K7E
+    &vf_k7e,
+#endif
     &vf_lavfi,
     &vf_lavfi_bridge,
     &vf_sub,

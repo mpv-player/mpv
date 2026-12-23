@@ -121,6 +121,57 @@ With filters that support it, you can access parameters by their name.
 
 Available mpv-only filters are:
 
+``k7e=model=<path>[:library=<path>][:runtime=<path>][:backend=dml][:device=0][:threads=1][:quality=standard][:output-format=auto]``
+    Run super-resolution through the standalone K7sEngine ONNX runtime on
+    Windows 11 x64. Input
+    frames use mpv's normal ``vf=format``-equivalent autoconversion. RGB models
+    receive RGB24/48 when the source has no alpha, and RGBA32/64 only when alpha
+    is present. Single-channel models similarly receive YUV444P8/16 or
+    YUVA444P8/16, so luma inference does not require an RGB round trip or an
+    unnecessary alpha plane. Temporal super-resolution models are buffered
+    automatically and use repeated edge frames at the stream boundary.
+    This filter is compiled only by Windows x64 builds with the Meson
+    ``k7e`` feature. It is auto-enabled on supported builds and can be
+    explicitly controlled with ``-Dk7e=enabled`` or ``-Dk7e=disabled``.
+
+    ``model``
+        Path to an ONNX model with one NCHW input and one NCHW output. One- and
+        three-channel outputs are supported. The model input channels may
+        contain an odd number of temporally stacked frames.
+
+    ``library``
+        Optional path to ``K7sEngine.dll``. By default the engine is loaded
+        from the process library search path.
+
+    ``runtime``
+        Optional path to ONNX Runtime DirectML's ``onnxruntime.dll``.
+
+    ``backend``
+        Select ``dml``, ``cuda``, or ``trt``. This build implements ``dml``;
+        other values return a clear unsupported-backend error.
+
+    ``device``
+        DirectML adapter index. Default: 0.
+
+    ``threads``
+        ONNX Runtime intra/inter-op thread count. Default: 1.
+
+    ``output-format``
+        Select ``rgb24``, ``rgb48``, ``rgba``, ``yuv444p``, ``yuva444p``,
+        ``rgba64``, ``yuv444p16``, or ``yuva444p16``. ``auto`` retains alpha
+        only when the source has it and switches to the corresponding 16-bit
+        format in high quality mode.
+
+    ``quality``
+        Select ``standard`` or ``high``. High quality uses RGB48/RGBA64 for
+        RGB models and YUV/YUVA444P16 for luma models, avoiding an 8-bit
+        intermediate conversion. Explicit 16-bit output formats also enable
+        this mode.
+
+    Example on Windows 11:
+
+        ``mpv video.mkv --vf=k7e=model=~~/models/anime.onnx``
+
 ``format=fmt=<value>:colormatrix=<value>:...``
     Applies video parameter overrides, with optional conversion. By default,
     this overrides the video's parameters without conversion (except for the

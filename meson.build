@@ -1442,6 +1442,15 @@ if features['d3d-hwaccel']
                      'video/filter/vf_d3d11vpp.c')
 endif
 
+k7e = get_option('k7e').require(
+    win32 and host_machine.cpu_family() == 'x86_64',
+    error_message: 'K7sEngine requires Windows 11 x64!',
+)
+features += {'k7e': k7e.allowed()}
+if features['k7e']
+    sources += files('video/filter/vf_k7e.c')
+endif
+
 amf = cc.has_header('AMF/core/Factory.h', required:
     get_option('amf').require(features['d3d-hwaccel']))
 features += {'amf': amf}
