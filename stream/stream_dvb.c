@@ -228,7 +228,9 @@ static bool parse_pid_string(struct mp_log *log, char *pid_string,
     char *savePtr = NULL;
     pidPart = dvb_strtok_r(pid_string, tokens, &savePtr);
     while (pidPart != NULL) {
-        if (ptr->pids_cnt >= DMX_FILTER_SIZE - 1) {
+        /* Reserve space for the mandatory SDT/EIT/PMT/PAT PIDs
+         * appended in dvb_get_channels(). */
+        if (ptr->pids_cnt >= DMX_FILTER_SIZE - 4) {
             mp_verbose(log, "Maximum number of PIDs for one channel "
                             "reached, ignoring further ones!\n");
             break;
