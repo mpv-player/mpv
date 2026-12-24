@@ -103,7 +103,7 @@ int m_config_parse(m_config_t *config, const char *location, bstr data,
                 bstr rest;
                 long long len = bstrtoll(line, &rest, 10);
                 if (rest.len == line.len || !bstr_eatstart0(&rest, "%") ||
-                    len > rest.len)
+                    len < 0 || len > rest.len)
                 {
                     MP_ERR(config, "%s fixed-length quoting expected - put "
                            "\"quotes\" around the option value if you did not "
