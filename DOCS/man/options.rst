@@ -8244,6 +8244,8 @@ them.
 
     .. note:: ``--vo=gpu-next`` with ``--blend-subtitles=video`` will
               correctly follow ``--video-rotate`` if rotated in 90-degree steps.
+              If the video is flipped vertically, ``--vo=gpu-next`` falls back
+              to ``no`` for both ``yes`` and ``video``.
 
     .. warning:: With ``--vo=gpu-next``, the ``--blend-subtitles=video`` mode
                  blends the subtitles after scaling the video, similar to

@@ -1349,6 +1349,14 @@ static void apply_crop(struct pl_frame *frame, struct mp_rect crop,
     }
 }
 
+static int get_blend_subs(struct mppl_video *p, const struct mp_image *src)
+{
+    const struct gl_video_opts *opts = p->opts_cache->opts;
+    // libplacebo flips overlays of the image only if it caches the frame, so
+    // they would be upside down while paused or with interpolation.
+    return src && !src->params.vflip ? opts->blend_subs : BLEND_SUBS_NO;
+}
+
 // Update subtitles which are blended with a frame because of blend_subs.
 static void update_blend_subs(struct mppl_video *p, struct pl_frame *image,
                               const struct pl_frame *target, int blend_subs,
@@ -1810,8 +1818,8 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
 #endif
     }
     stats_time_start(p->stats, "osd-update");
-    update_overlays(p, p->osd_res,
-                    (frame->current && opts->blend_subs) ? OSD_DRAW_OSD_ONLY : 0,
+    int blend_subs = get_blend_subs(p, frame->current);
+    update_overlays(p, p->osd_res, blend_subs ? OSD_DRAW_OSD_ONLY : 0,
                     PL_OVERLAY_COORDS_DST_FRAME, &p->osd_state, &target, frame->current,
                     frame->current ? frame->current->params.stereo3d : 0, get_ref_luma(p));
     stats_time_end(p->stats, "osd-update");
@@ -1868,12 +1876,12 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
             struct mp_image *mpi = image->user_data;
             struct frame_priv *fp = mpi->priv;
             apply_crop(image, p->src, p->image_params.w, p->image_params.h);
-            if (opts->blend_subs) {
+            if (blend_subs) {
                 if (frame->redraw)
                     p->osd_sync++;
                 if (fp->osd_sync < p->osd_sync) {
                     stats_time_start(p->stats, "osd-blend-update");
-                    update_blend_subs(p, image, &target, opts->blend_subs,
+                    update_blend_subs(p, image, &target, blend_subs,
                                       OSD_DRAW_SUB_ONLY, get_ref_luma(p));
                     stats_time_end(p->stats, "osd-blend-update");
                     fp->osd_sync = p->osd_sync;
@@ -2141,8 +2149,9 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
         osd_flags |= OSD_DRAW_SUB_ONLY;
 
     struct frame_priv *fp = mpi->priv;
-    if (opts->blend_subs) {
-        update_blend_subs(p, &image, &target, opts->blend_subs, osd_flags, 0);
+    int blend_subs = get_blend_subs(p, mpi);
+    if (blend_subs) {
+        update_blend_subs(p, &image, &target, blend_subs, osd_flags, 0);
         fp->osd_sync = 0;
     } else {
         // Disable overlays when blend_subs is disabled
