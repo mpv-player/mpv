@@ -1349,6 +1349,42 @@ static void apply_crop(struct pl_frame *frame, struct mp_rect crop,
     }
 }
 
+// Update subtitles which are blended with a frame because of blend_subs.
+static void update_blend_subs(struct mppl_video *p, struct pl_frame *image,
+                              const struct pl_frame *target, int blend_subs,
+                              int flags, float ref_luma)
+{
+    struct mp_image *mpi = image->user_data;
+    struct frame_priv *fp = mpi->priv;
+    bool video_res = blend_subs == BLEND_SUBS_VIDEO;
+    // Subtitles in the resolution of the video are rotated with it, others are
+    // relative to the rotated video.
+    int rotation = video_res ? 0 : image->rotation & 3;
+    pl_rect2df src = image->crop;
+    // Parts of the video which aren't visible: left, top, right and bottom
+    float hidden[4] = {
+        src.x0, src.y0, p->image_params.w - src.x1, p->image_params.h - src.y1,
+    };
+    pl_rect2df_rotate(&src, rotation);
+    float src_w = fabsf(pl_rect_w(src)), src_h = fabsf(pl_rect_h(src));
+    float w = video_res ? src_w : pl_rect_w(target->crop);
+    float h = video_res ? src_h : pl_rect_h(target->crop);
+    float rx = w / src_w;
+    float ry = h / src_h;
+    struct mp_osd_res res = {
+        .w = w,
+        .h = h,
+        .ml = -hidden[(4 - rotation) % 4] * rx,
+        .mt = -hidden[(5 - rotation) % 4] * ry,
+        .mr = -hidden[(6 - rotation) % 4] * rx,
+        .mb = -hidden[(7 - rotation) % 4] * ry,
+        .display_par = 1.0,
+    };
+    update_overlays(p, res, flags,
+                    video_res ? PL_OVERLAY_COORDS_SRC_CROP : PL_OVERLAY_COORDS_DST_CROP,
+                    &fp->subs, image, mpi, mpi->params.stereo3d, ref_luma);
+}
+
 enum pl_color_levels mppl_video_get_output_levels(struct mppl_video *p)
 {
     return p->output_levels ? p->output_levels : PL_COLOR_LEVELS_FULL;
@@ -1836,25 +1872,9 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
                 if (frame->redraw)
                     p->osd_sync++;
                 if (fp->osd_sync < p->osd_sync) {
-                    float w = pl_rect_w(opts->blend_subs == BLEND_SUBS_VIDEO ? image->crop : target.crop);
-                    float h = pl_rect_h(opts->blend_subs == BLEND_SUBS_VIDEO ? image->crop : target.crop);
-                    float rx = w / pl_rect_w(image->crop);
-                    float ry = h / pl_rect_h(image->crop);
-                    struct mp_osd_res res = {
-                        .w = w,
-                        .h = h,
-                        .ml = -image->crop.x0 * rx,
-                        .mr = (image->crop.x1 - p->image_params.w) * rx,
-                        .mt = -image->crop.y0 * ry,
-                        .mb = (image->crop.y1 - p->image_params.h) * ry,
-                        .display_par = 1.0,
-                    };
-                    enum pl_overlay_coords rel = opts->blend_subs == BLEND_SUBS_VIDEO
-                        ? PL_OVERLAY_COORDS_SRC_CROP : PL_OVERLAY_COORDS_DST_CROP;
                     stats_time_start(p->stats, "osd-blend-update");
-                    update_overlays(p, res, OSD_DRAW_SUB_ONLY,
-                                    rel, &fp->subs, image, mpi,
-                                    mpi->params.stereo3d, get_ref_luma(p));
+                    update_blend_subs(p, image, &target, opts->blend_subs,
+                                      OSD_DRAW_SUB_ONLY, get_ref_luma(p));
                     stats_time_end(p->stats, "osd-blend-update");
                     fp->osd_sync = p->osd_sync;
                 }
@@ -2122,24 +2142,7 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
 
     struct frame_priv *fp = mpi->priv;
     if (opts->blend_subs) {
-        float w = pl_rect_w(opts->blend_subs == BLEND_SUBS_VIDEO ? image.crop : target.crop);
-        float h = pl_rect_h(opts->blend_subs == BLEND_SUBS_VIDEO ? image.crop : target.crop);
-        float rx = w / pl_rect_w(image.crop);
-        float ry = h / pl_rect_h(image.crop);
-        struct mp_osd_res res = {
-            .w = w,
-            .h = h,
-            .ml = -image.crop.x0 * rx,
-            .mr = (image.crop.x1 - p->image_params.w) * rx,
-            .mt = -image.crop.y0 * ry,
-            .mb = (image.crop.y1 - p->image_params.h) * ry,
-            .display_par = 1.0,
-        };
-        enum pl_overlay_coords rel = opts->blend_subs == BLEND_SUBS_VIDEO
-            ? PL_OVERLAY_COORDS_SRC_CROP : PL_OVERLAY_COORDS_DST_CROP;
-        update_overlays(p, res, osd_flags,
-                        rel, &fp->subs, &image, mpi,
-                        mpi->params.stereo3d, 0);
+        update_blend_subs(p, &image, &target, opts->blend_subs, osd_flags, 0);
         fp->osd_sync = 0;
     } else {
         // Disable overlays when blend_subs is disabled
