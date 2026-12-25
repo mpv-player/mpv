@@ -2916,7 +2916,7 @@ static void update_render_options(struct mppl_video *p)
     // ratio of 1/2, but only if anti aliasing is enabled.
     int req_frames = 2;
     if (pars->params.frame_mixer) {
-        req_frames += ceilf(pars->params.frame_mixer->kernel->radius) *
+        req_frames += ceilf(pl_frame_mix_radius(&pars->params)) *
                       (pars->params.skip_anti_aliasing ? 1 : 2);
     }
     req_frames = MPMIN(VO_MAX_REQ_FRAMES, req_frames);
