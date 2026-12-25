@@ -4270,6 +4270,13 @@ static void refresh_track(struct demux_internal *in, struct sh_stream *stream,
         }
     }
     avoid_refresh = avoid_refresh && !(in->after_seek && !in->after_seek_to_start);
+    // Nothing was read since the demuxer was positioned at the start, so the
+    // stream will return all packets from the start anyway. A seek to the
+    // start time can land after the first packet (e.g. MP3 with an encoder
+    // delay longer than one frame), which loses the decoder's start padding.
+    if (in->after_seek_to_start && ref_pts != MP_NOPTS_VALUE &&
+        ref_pts <= in->d_thread->start_time)
+        avoid_refresh = true;
     // Allow refresh seek for non-video streams, even if no packets have
     // ever been read yet or after seeking. This is necessary because:
     // - A-V sync targets may come from different demuxers, so enabling an external

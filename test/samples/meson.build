@@ -156,3 +156,20 @@ foreach name, cmd: sdh_samples
     test(hardername, exe, args: [name, target.full_path(), 'yes'],
          depends: target, suite: 'libmpv')
 endforeach
+
+# MPEG-2 audio layer III (22050 Hz) uses 576 sample frames, so the start padding
+# (encoder and decoder delay) spans more than one frame.
+lame = run_command(ffmpeg, '-hide_banner', '-h', 'encoder=libmp3lame', check: false)
+if lame.stdout().contains('Encoder libmp3lame')
+    lsf_mp3 = custom_target('lsf.mp3',
+        output: 'lsf.mp3',
+        command: [ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i',
+                  'sine=frequency=1000:duration=2:sample_rate=22050',
+                  '-c:a', 'libmp3lame', '@OUTPUT@'],
+    )
+    exe = executable('libmpv-test-audio-padding', '../libmpv_test_audio_padding.c',
+                     include_directories: incdir, dependencies: libmpv_dep)
+    test('libmpv-test-audio-padding', exe,
+         args: ['lsf.mp3', lsf_mp3.full_path(), '44100'],
+         depends: lsf_mp3, suite: 'libmpv')
+endif
