@@ -4397,15 +4397,11 @@ void gl_video_configure_queue(struct gl_video *p, struct vo *vo)
     // Figure out an adequate size for the interpolation queue. The larger
     // the radius, the earlier we need to queue frames.
     if (p->opts.interpolation) {
-        const struct filter_kernel *kernel =
-            mp_find_filter_kernel(p->opts.scaler[SCALER_TSCALE].kernel.function);
-        if (kernel) {
-            // filter_scale wouldn't be correctly initialized were we to use it here.
-            // This is fine since we're always upsampling, but beware if downsampling
-            // is added!
-            double radius = kernel->f.radius;
-            radius = radius > 0 ? radius : p->opts.scaler[SCALER_TSCALE].radius;
-            queue_size += 1 + ceil(radius);
+        struct filter_kernel kernel;
+        if (get_filter_kernel(&p->opts.scaler[SCALER_TSCALE], &kernel)) {
+            // This must match the size used by gl_video_interpolate_frame
+            mp_init_filter(&kernel, tscale_sizes, 1);
+            queue_size += 1 + kernel.size / 2;
         } else {
             // Oversample/linear case
             queue_size += 2;
