@@ -1823,6 +1823,52 @@ void scaler_conf_merge(struct scaler_config *dst, const struct scaler_config *sr
         dst->window.function = src->window.function;
 }
 
+// Get the configured filter. Returns false if the scaler isn't based on one.
+static bool get_filter_kernel(const struct scaler_config *conf,
+                              struct filter_kernel *kernel)
+{
+    const struct filter_kernel *t_kernel = mp_find_filter_kernel(conf->kernel.function);
+    const struct filter_window *t_window = mp_find_filter_window(conf->window.function);
+    if (t_kernel) {
+        *kernel = *t_kernel;
+    } else {
+        const struct filter_window *window = mp_find_filter_window(conf->kernel.function);
+        if (!window)
+            return false;
+        *kernel = (struct filter_kernel) { .f = *window };
+    }
+
+    if (!t_window) {
+        // fall back to the scaler's default window if available
+        t_window = mp_find_filter_window(kernel->window);
+    }
+    if (t_window)
+        kernel->w = *t_window;
+
+    for (int n = 0; n < 2; n++) {
+        if (!isnan(conf->kernel.params[n]))
+            kernel->f.params[n] = conf->kernel.params[n];
+        if (!isnan(conf->window.params[n]))
+            kernel->w.params[n] = conf->window.params[n];
+    }
+
+    if (conf->kernel.blur > 0.0)
+        kernel->f.blur = conf->kernel.blur;
+    if (conf->window.blur > 0.0)
+        kernel->w.blur = conf->window.blur;
+
+    if (conf->kernel.taper > 0.0)
+        kernel->f.taper = conf->kernel.taper;
+    if (conf->window.taper > 0.0)
+        kernel->w.taper = conf->window.taper;
+
+    if (kernel->f.resizable && conf->radius > 0.0)
+        kernel->f.radius = conf->radius;
+
+    kernel->clamp = conf->clamp;
+    return true;
+}
+
 static void reinit_scaler(struct gl_video *p, struct scaler *scaler,
                           const struct scaler_config *conf,
                           double scale_factor,
@@ -1837,55 +1883,14 @@ static void reinit_scaler(struct gl_video *p, struct scaler *scaler,
 
     uninit_scaler(p, scaler);
 
-    struct filter_kernel bare_window;
-    const struct filter_kernel *t_kernel = mp_find_filter_kernel(conf->kernel.function);
-    const struct filter_window *t_window = mp_find_filter_window(conf->window.function);
-    if (!t_kernel) {
-        const struct filter_window *window = mp_find_filter_window(conf->kernel.function);
-        if (window) {
-            bare_window = (struct filter_kernel) { .f = *window };
-            t_kernel = &bare_window;
-        }
-    }
-
     scaler->conf = *conf;
     scaler->scale_factor = scale_factor;
     scaler->insufficient = false;
     scaler->initialized = true;
-    if (!t_kernel)
+    if (!get_filter_kernel(conf, &scaler->kernel_storage))
         return;
 
-    scaler->kernel_storage = *t_kernel;
     scaler->kernel = &scaler->kernel_storage;
-
-    if (!t_window) {
-        // fall back to the scaler's default window if available
-        t_window = mp_find_filter_window(t_kernel->window);
-    }
-    if (t_window)
-        scaler->kernel->w = *t_window;
-
-    for (int n = 0; n < 2; n++) {
-        if (!isnan(conf->kernel.params[n]))
-            scaler->kernel->f.params[n] = conf->kernel.params[n];
-        if (!isnan(conf->window.params[n]))
-            scaler->kernel->w.params[n] = conf->window.params[n];
-    }
-
-    if (conf->kernel.blur > 0.0)
-        scaler->kernel->f.blur = conf->kernel.blur;
-    if (conf->window.blur > 0.0)
-        scaler->kernel->w.blur = conf->window.blur;
-
-    if (conf->kernel.taper > 0.0)
-        scaler->kernel->f.taper = conf->kernel.taper;
-    if (conf->window.taper > 0.0)
-        scaler->kernel->w.taper = conf->window.taper;
-
-    if (scaler->kernel->f.resizable && conf->radius > 0.0)
-        scaler->kernel->f.radius = conf->radius;
-
-    scaler->kernel->clamp = conf->clamp;
     scaler->insufficient = !mp_init_filter(scaler->kernel, sizes, scale_factor);
 
     int size = scaler->kernel->size;
