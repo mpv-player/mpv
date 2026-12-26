@@ -12,6 +12,9 @@ static const struct libmpv_gpu_context_fns *context_backends[] = {
 #if HAVE_GL
     &libmpv_gpu_context_gl,
 #endif
+#if HAVE_VULKAN
+    &libmpv_gpu_context_vk,
+#endif
     NULL
 };
 
@@ -106,6 +109,14 @@ int libmpv_gpu_context_create(struct mpv_global *global, struct mp_log *log,
     return 0;
 }
 
+int libmpv_gpu_context_get_info(struct libmpv_gpu_context *ctx, mpv_render_param param)
+{
+    if (!ctx->fns->get_info)
+        return MPV_ERROR_NOT_IMPLEMENTED;
+
+    return ctx->fns->get_info(ctx, param);
+}
+
 static int init(struct render_backend *ctx, mpv_render_param *params)
 {
     ctx->priv = talloc_zero(NULL, struct priv);
@@ -152,6 +163,13 @@ static int set_parameter(struct render_backend *ctx, mpv_render_param param)
     }
 }
 
+static int get_info(struct render_backend *ctx, mpv_render_param param)
+{
+    struct priv *p = ctx->priv;
+
+    return libmpv_gpu_context_get_info(p->context, param);
+}
+
 static void reconfig(struct render_backend *ctx, struct mp_image_params *params)
 {
     struct priv *p = ctx->priv;
@@ -188,14 +206,7 @@ static int get_target_size(struct render_backend *ctx, mpv_render_param *params,
 {
     struct priv *p = ctx->priv;
 
-    // Mapping the surface is cheap, better than adding new backend entrypoints.
-    struct ra_tex *tex;
-    int err = p->context->fns->wrap_fbo(p->context, params, &tex);
-    if (err < 0)
-        return err;
-    *out_w = tex->params.w;
-    *out_h = tex->params.h;
-    return 0;
+    return p->context->fns->get_target_size(p->context, params, out_w, out_h);
 }
 
 static int render(struct render_backend *ctx, mpv_render_param *params,
@@ -203,7 +214,6 @@ static int render(struct render_backend *ctx, mpv_render_param *params,
 {
     struct priv *p = ctx->priv;
 
-    // Mapping the surface is cheap, better than adding new backend entrypoints.
     struct ra_tex *tex;
     int err = p->context->fns->wrap_fbo(p->context, params, &tex);
     if (err < 0)
@@ -266,6 +276,7 @@ const struct render_backend_fns render_backend_gpu = {
     .init = init,
     .check_format = check_format,
     .set_parameter = set_parameter,
+    .get_info = get_info,
     .reconfig = reconfig,
     .reset = reset,
     .update_external = update_external,
