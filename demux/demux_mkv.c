@@ -2212,13 +2212,17 @@ static const char *const mkv_sub_tag[][2] = {
     { "S_TEXT/UTF8",        "subrip"},
     { "S_HDMV/PGS",         "hdmv_pgs_subtitle"},
     { "S_HDMV/TEXTST",      "hdmv_text_subtitle"},
-    { "D_WEBVTT/SUBTITLES", "webvtt-webm"},
-    { "D_WEBVTT/CAPTIONS",  "webvtt-webm"},
+    { "D_WEBVTT/SUBTITLES", "webvtt"},
+    { "D_WEBVTT/CAPTIONS",  "webvtt"},
     { "S_TEXT/WEBVTT",      "webvtt"},
     { "S_DVBSUB",           "dvb_subtitle"},
     { "S_ARIBSUB",          "arib_caption"},
     {0}
 };
+
+#define IS_WEBM_WEBVTT_TRACK(track)                       \
+    (!strcmp(track->codec_id, "D_WEBVTT/SUBTITLES") ||    \
+     !strcmp(track->codec_id, "D_WEBVTT/CAPTIONS"))
 
 static int demux_mkv_open_sub(demuxer_t *demuxer, mkv_track_t *track, int idx)
 {
@@ -2244,8 +2248,15 @@ static int demux_mkv_open_sub(demuxer_t *demuxer, mkv_track_t *track, int idx)
         track->private_data = talloc_memdup(track, buffer.start, buffer.len + AV_LZO_INPUT_PADDING);
         track->private_size = buffer.len;
     }
-    sh->codec->extradata = track->private_data;
-    sh->codec->extradata_size = track->private_size;
+
+    // According to https://wiki.webmproject.org/webm-metadata/temporal-metadata/webvtt-in-webm#h.40boepf73u75,
+    // no WebVTT data is stored in WebM CodecPrivate, so don't try to parse it.
+    // That could cause us to fail if something incompatible with Matroska is
+    // introduced in the future (terrible idea but this spec is already terrible).
+    if (!IS_WEBM_WEBVTT_TRACK(track)) {
+        sh->codec->extradata = track->private_data;
+        sh->codec->extradata_size = track->private_size;
+    }
 
     if (subtitle_type && !strcmp(sh->codec->codec, "arib_caption") && track->private_size >= 3) {
         struct AVCodecParameters **lavp = talloc_ptrtype(track, lavp);
@@ -2928,6 +2939,133 @@ fail:
     return -1;
 }
 
+struct webvtt_cue_parts {
+    // The first line of data.
+    // For Matroska, this is the cue settings list.
+    // For WebM, this is the cue identifier.
+    bstr first;
+    // The second line of data.
+    // For Matroska, this is the cue identifier.
+    // For WebM, this is the cue settings list.
+    bstr second;
+    // All subsequent lines of data, if present.
+    // For Matroska, these are the preceding comment blocks.
+    // For WebM, this is the cue text.
+    bstr rest;
+};
+
+// Copied from libavformat/matroskadec.c (FFmpeg 818ebe9 / 2013-08-19)
+// License: LGPL v2.1 or later
+// Author header: The FFmpeg Project
+// Modified in some ways.
+static bool split_webvtt_cue(bstr data, struct webvtt_cue_parts *out)
+{
+    uint8_t *id, *settings, *text;
+    int id_len, settings_len, text_len;
+    uint8_t *p, *q;
+
+    p = data.start;
+    q = data.start + data.len;
+
+    id = p;
+    id_len = -1;
+    while (p < q) {
+        if (*p == '\r' || *p == '\n') {
+            id_len = p - id;
+            if (*p == '\r')
+                p++;
+            break;
+        }
+        p++;
+    }
+
+    if (p >= q || *p != '\n')
+        return false;
+    p++;
+
+    settings = p;
+    settings_len = -1;
+    while (p < q) {
+        if (*p == '\r' || *p == '\n') {
+            settings_len = p - settings;
+            if (*p == '\r')
+                p++;
+            break;
+        }
+        p++;
+    }
+
+    if (p >= q || *p != '\n')
+        return false;
+    p++;
+
+    text = p;
+    text_len = q - p;
+    while (text_len > 0) {
+        const int len = text_len - 1;
+        const uint8_t c = p[len];
+        if (c != '\r' && c != '\n')
+            break;
+        text_len = len;
+    }
+
+    if (text_len < 0)
+        return false;
+
+    *out = (struct webvtt_cue_parts) {
+        .first = {id, id_len},
+        .second = {settings, settings_len},
+        .rest = {text, text_len},
+    };
+    return true;
+}
+
+static int set_webvtt_side_data(AVPacket *pkt, bstr id, bstr settings)
+{
+    char *buf;
+
+    if (id.len > 0) {
+        buf = av_packet_new_side_data(pkt,
+                                      AV_PKT_DATA_WEBVTT_IDENTIFIER,
+                                      id.len);
+        if (buf == NULL)
+            return -1;
+        memcpy(buf, id.start, id.len);
+    }
+
+    if (settings.len > 0) {
+        buf = av_packet_new_side_data(pkt,
+                                      AV_PKT_DATA_WEBVTT_SETTINGS,
+                                      settings.len);
+        if (buf == NULL)
+            return -1;
+        memcpy(buf, settings.start, settings.len);
+    }
+
+    return 0;
+}
+
+static void handle_webm_webvtt(demuxer_t *demuxer, mkv_track_t *track,
+                               struct demux_packet *dp)
+{
+    // https://wiki.webmproject.org/webm-metadata/temporal-metadata/webvtt-in-webm#h.k6kwzwphpv5y
+    struct webvtt_cue_parts parts;
+    if (!split_webvtt_cue((bstr){dp->buffer, dp->len}, &parts)) {
+        MP_ERR(demuxer, "Invalid WebM WebVTT cue Block\n");
+        return;
+    }
+
+    struct demux_packet *new = new_demux_packet_from(demuxer->packet_pool,
+                                                     parts.rest.start, parts.rest.len);
+    if (new == NULL)
+        return;
+
+    demux_packet_copy_attribs(new, dp);
+    set_webvtt_side_data(new->avpacket, parts.first, parts.second);
+    add_packet(demuxer, track->stream, new);
+    return;
+}
+
 static void mkv_parse_and_add_packet(demuxer_t *demuxer, mkv_track_t *track,
                                      struct demux_packet *dp)
 {
@@ -2949,6 +3087,12 @@ static void mkv_parse_and_add_packet(demuxer_t *demuxer, mkv_track_t *track,
                 return;
             }
         }
+    }
+
+    if (IS_WEBM_WEBVTT_TRACK(track)) {
+        handle_webm_webvtt(demuxer, track, dp);
+        talloc_free(dp);
+        return;
     }
 
     if (strcmp(stream->codec->codec, "prores") == 0) {
@@ -3114,6 +3258,47 @@ exit:
     return res;
 }
 
+// Returns 1 if the BlockAdditional was handled, 0 if we don't know what to do
+// with it, -1 if we failed.
+static int handle_codec_blockadditional(demuxer_t *demuxer, struct demux_packet *dp,
+                                        const char *codec_id, bstr data)
+{
+    if (!strcmp(codec_id, "S_TEXT/WEBVTT")) {
+        // https://www.matroska.org/technical/subtitles.html#storage-of-cues-in-matroska-blocks
+        struct webvtt_cue_parts parts;
+        if (!split_webvtt_cue(data, &parts)) {
+            MP_ERR(demuxer, "Invalid Matroska WebVTT cue BlockAdditional\n");
+            return -1;
+        }
+
+        if (set_webvtt_side_data(dp->avpacket, parts.second, parts.first) < 0)
+            return -1;
+
+        return 1;
+    } else {
+        return 0;
+    }
+}
+
+static void handle_blockadditional(demuxer_t *demuxer, struct demux_packet *dp,
+                                   mkv_track_t *track, struct ebml_block_more *add)
+{
+    int ret = 0;
+    int64_t id = add->n_block_add_id ? add->block_add_id : 1;
+    if (id == 1) {
+        ret = handle_codec_blockadditional(demuxer, dp, track->codec_id,
+                                           add->block_additional);
+    }
+
+    if (ret == 0) {
+        ret = demux_packet_add_blockadditional(dp, id, add->block_additional.start,
+                                               add->block_additional.len);
+    }
+
+    if (ret < 0)
+        MP_ERR(demuxer, "Failed to handle BlockAdditional\n");
+}
+
 static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
 {
     mkv_demuxer_t *mkv_d = (mkv_demuxer_t *) demuxer->priv;
@@ -3225,11 +3410,8 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
             }
             if (block_info->additions) {
                 for (int n = 0; n < block_info->additions->n_block_more; n++) {
-                    struct ebml_block_more *add =
-                        &block_info->additions->block_more[n];
-                    int64_t id = add->n_block_add_id ? add->block_add_id : 1;
-                    demux_packet_add_blockadditional(dp, id,
-                        add->block_additional.start, add->block_additional.len);
+                    handle_blockadditional(demuxer, dp, track,
+                                           &block_info->additions->block_more[n]);
                 }
             }
 
