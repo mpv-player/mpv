@@ -1,0 +1,1 @@
+change `demuxer-mkv-crop-compat` to a choice option with a new default `auto`, which detects files that follow the Matroska specification
