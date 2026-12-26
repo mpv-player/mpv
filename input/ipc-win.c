@@ -32,11 +32,24 @@
 #include "options/options.h"
 #include "player/client.h"
 
+// Use PIPE_TYPE_MESSAGE | PIPE_READMODE_BYTE so message framing is
+// maintained for message-mode clients, but byte-mode clients can still
+// connect, send and receive data. This is the most compatible mode.
+#define MP_PIPE_STATE (PIPE_TYPE_MESSAGE | PIPE_READMODE_BYTE | PIPE_WAIT | \
+                    PIPE_REJECT_REMOTE_CLIENTS)
+#define MP_PIPE_MODE (PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED)
+#define MP_PIPE_BUFSIZE 4096
+
 struct mp_ipc_ctx {
     struct mp_log *log;
     struct mp_client_api *client_api;
     const wchar_t *path;
+    // Accept files from other instances instead of JSON IPC clients.
+    bool instance;
 
+    PSECURITY_DESCRIPTOR sd;
+    // The first pipe instance, owned by the thread once it is started.
+    HANDLE server;
     mp_thread thread;
     HANDLE death_event;
 };
@@ -51,13 +64,14 @@ struct client_arg {
     OVERLAPPED write_ol;
 };
 
-// Get a string SID representing the current user. Must be freed by LocalFree.
-static char *get_user_sid(void)
+// Get a string SID representing the user of the process. Must be freed by
+// LocalFree.
+static char *get_user_sid(HANDLE process)
 {
     char *ssid = NULL;
     TOKEN_USER *info = NULL;
     HANDLE t = INVALID_HANDLE_VALUE;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t))
+    if (!OpenProcessToken(process, TOKEN_QUERY, &t))
         goto done;
 
     DWORD info_len;
@@ -111,7 +125,7 @@ done:
 // under the current user at the current integrity level or higher
 static PSECURITY_DESCRIPTOR create_restricted_sd(void)
 {
-    char *user_sid = get_user_sid();
+    char *user_sid = get_user_sid(GetCurrentProcess());
     char *integrity_sid = get_integrity_sid();
     if (!user_sid || !integrity_sid)
         return NULL;
@@ -347,47 +361,105 @@ bool mp_ipc_start_anon_client(struct mp_ipc_ctx *ctx, struct mpv_handle *h,
     return false;
 }
 
+struct instance_client {
+    struct mpv_handle *client;
+    HANDLE h;
+};
+
+// Read the message of another instance until it closes the pipe, and load its
+// files.
+static MP_THREAD_VOID instance_client_thread(void *p)
+{
+    struct instance_client *arg = p;
+    struct mp_log *log = mp_client_get_log(arg->client);
+    bstr msg = {0};
+    OVERLAPPED ol = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+
+    mp_thread_set_name("ipc/instance");
+
+    while (ol.hEvent) {
+        char buf[4096];
+        DWORD r = 0;
+        DWORD err = async_read(arg->h, buf, sizeof(buf), &ol);
+        if (!err) {
+            // Don't let a client that never closes the pipe block this forever.
+            if (WaitForSingleObject(ol.hEvent, 10000) != WAIT_OBJECT_0) {
+                CancelIoEx(arg->h, &ol);
+                GetOverlappedResult(arg->h, &ol, &r, TRUE);
+                mp_err(log, "Timed out reading from pipe\n");
+                break;
+            }
+            if (!GetOverlappedResult(arg->h, &ol, &r, TRUE))
+                err = GetLastError();
+        }
+
+        if (err == ERROR_BROKEN_PIPE) {
+            mp_ipc_load_instance_files(arg->client, msg);
+            break;
+        }
+        if (err) {
+            mp_err(log, "Error reading from pipe: %s\n",
+                   mp_HRESULT_to_str(HRESULT_FROM_WIN32(err)));
+            break;
+        }
+
+        bstr_xappend(NULL, &msg, (bstr){buf, r});
+    }
+
+    talloc_free(msg.start);
+    if (ol.hEvent)
+        CloseHandle(ol.hEvent);
+    CloseHandle(arg->h);
+    mpv_destroy(arg->client);
+    talloc_free(arg);
+    MP_THREAD_RETURN();
+}
+
+static void ipc_start_instance_client(struct mp_ipc_ctx *ctx, HANDLE h)
+{
+    struct instance_client *arg = talloc_ptrtype(NULL, arg);
+    *arg = (struct instance_client){
+        .client = mp_new_client(ctx->client_api, "instance"),
+        .h = h,
+    };
+
+    mp_thread thread;
+    if (arg->client && !mp_thread_create(&thread, instance_client_thread, arg)) {
+        mp_thread_detach(thread);
+        return;
+    }
+
+    if (arg->client)
+        mpv_destroy(arg->client);
+    CloseHandle(h);
+    talloc_free(arg);
+}
+
+// Create a pipe instance that only the current user can connect to. Creating
+// the first instance fails if the pipe already exists.
+static HANDLE create_pipe(struct mp_ipc_ctx *ctx, bool first)
+{
+    SECURITY_ATTRIBUTES sa = {
+        .nLength = sizeof sa,
+        .lpSecurityDescriptor = ctx->sd,
+    };
+    return CreateNamedPipeW(ctx->path,
+        MP_PIPE_MODE | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0), MP_PIPE_STATE,
+        PIPE_UNLIMITED_INSTANCES, MP_PIPE_BUFSIZE, MP_PIPE_BUFSIZE, 0, &sa);
+}
+
 static MP_THREAD_VOID ipc_thread(void *p)
 {
-    // Use PIPE_TYPE_MESSAGE | PIPE_READMODE_BYTE so message framing is
-    // maintained for message-mode clients, but byte-mode clients can still
-    // connect, send and receive data. This is the most compatible mode.
-    static const DWORD state =
-        PIPE_TYPE_MESSAGE | PIPE_READMODE_BYTE | PIPE_WAIT |
-        PIPE_REJECT_REMOTE_CLIENTS;
-    static const DWORD mode =
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
-    static const DWORD bufsiz = 4096;
-
     struct mp_ipc_ctx *arg = p;
-    HANDLE server = INVALID_HANDLE_VALUE;
+    HANDLE server = arg->server;
     HANDLE client = INVALID_HANDLE_VALUE;
     int client_num = 0;
 
     mp_thread_set_name("ipc/named-pipe");
-    MP_VERBOSE(arg, "Starting IPC master\n");
 
-    OVERLAPPED ol = {0};
-    SECURITY_ATTRIBUTES sa = {
-        .nLength = sizeof sa,
-        .lpSecurityDescriptor = create_restricted_sd(),
-    };
-    if (!sa.lpSecurityDescriptor) {
-        MP_ERR(arg, "Couldn't create security descriptor");
-        goto done;
-    }
-
-    ol = (OVERLAPPED){ .hEvent = CreateEventW(NULL, TRUE, TRUE, NULL) };
+    OVERLAPPED ol = { .hEvent = CreateEventW(NULL, TRUE, TRUE, NULL) };
     if (!ol.hEvent) {
         MP_ERR(arg, "Couldn't create event");
-        goto done;
-    }
-
-    server = CreateNamedPipeW(arg->path, mode | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        state, PIPE_UNLIMITED_INSTANCES, bufsiz, bufsiz, 0, &sa);
-    if (server == INVALID_HANDLE_VALUE) {
-        MP_ERR(arg, "Couldn't create first pipe instance: %s\n",
-            mp_LastError_to_str());
         goto done;
     }
 
@@ -436,21 +508,22 @@ static MP_THREAD_VOID ipc_thread(void *p)
         // theoretical race condition where the client thread immediately
         // closes the handle and there are no active instances of the pipe
         client = server;
-        server = CreateNamedPipeW(arg->path, mode, state,
-            PIPE_UNLIMITED_INSTANCES, bufsiz, bufsiz, 0, &sa);
+        server = create_pipe(arg, false);
         if (server == INVALID_HANDLE_VALUE) {
             MP_ERR(arg, "Couldn't create additional pipe instance: %s\n",
                 mp_LastError_to_str());
             goto done;
         }
 
-        ipc_start_client_json(arg, client_num++, client);
+        if (arg->instance) {
+            ipc_start_instance_client(arg, client);
+        } else {
+            ipc_start_client_json(arg, client_num++, client);
+        }
         client = NULL;
     }
 
 done:
-    if (sa.lpSecurityDescriptor)
-        LocalFree(sa.lpSecurityDescriptor);
     if (client != INVALID_HANDLE_VALUE)
         CloseHandle(client);
     if (server != INVALID_HANDLE_VALUE)
@@ -460,16 +533,83 @@ done:
     MP_THREAD_RETURN();
 }
 
+// Ensure the path is a legal Win32 pipe name by prepending \\.\pipe\ if
+// it's not already present. Qt's QLocalSocket uses the same logic, so
+// cross-platform programs that use paths like /tmp/mpv-socket should just
+// work. (Win32 converts this path to \Device\NamedPipe\tmp\mpv-socket)
+static wchar_t *get_pipe_path(void *ta_parent, const char *path)
+{
+    if (!strncmp(path, "\\\\.\\pipe\\", 9))
+        return mp_from_utf8(ta_parent, path);
+
+    char *pipe_path = talloc_asprintf(NULL, "\\\\.\\pipe\\%s", path);
+    wchar_t *wpath = mp_from_utf8(ta_parent, pipe_path);
+    talloc_free(pipe_path);
+    return wpath;
+}
+
+static struct mp_ipc_ctx *ipc_ctx_new(struct mp_client_api *client_api,
+                                      struct mpv_global *global)
+{
+    struct mp_ipc_ctx *arg = talloc_ptrtype(NULL, arg);
+    *arg = (struct mp_ipc_ctx){
+        .log = mp_log_new(arg, global->log, "ipc"),
+        .client_api = client_api,
+        .server = INVALID_HANDLE_VALUE,
+    };
+    return arg;
+}
+
+static void ipc_ctx_free(struct mp_ipc_ctx *arg)
+{
+    if (arg->server != INVALID_HANDLE_VALUE)
+        CloseHandle(arg->server);
+    if (arg->death_event)
+        CloseHandle(arg->death_event);
+    if (arg->sd)
+        LocalFree(arg->sd);
+    talloc_free(arg);
+}
+
+// Create the first pipe instance. Fails if the pipe already exists.
+static bool ipc_create_server(struct mp_ipc_ctx *arg)
+{
+    if (!arg->sd)
+        arg->sd = create_restricted_sd();
+    if (!arg->sd) {
+        MP_ERR(arg, "Couldn't create security descriptor\n");
+        return false;
+    }
+
+    arg->server = create_pipe(arg, true);
+    return arg->server != INVALID_HANDLE_VALUE;
+}
+
+// Start accepting clients on arg->server. Frees arg on failure.
+static struct mp_ipc_ctx *ipc_start_server(struct mp_ipc_ctx *arg)
+{
+    if (arg->server == INVALID_HANDLE_VALUE)
+        goto err;
+
+    if (!(arg->death_event = CreateEventW(NULL, TRUE, FALSE, NULL)))
+        goto err;
+
+    if (mp_thread_create(&arg->thread, ipc_thread, arg))
+        goto err;
+
+    return arg;
+
+err:
+    ipc_ctx_free(arg);
+    return NULL;
+}
+
 struct mp_ipc_ctx *mp_init_ipc(struct mp_client_api *client_api,
                                struct mpv_global *global)
 {
     struct MPOpts *opts = mp_get_config_group(NULL, global, &mp_opt_root);
 
-    struct mp_ipc_ctx *arg = talloc_ptrtype(NULL, arg);
-    *arg = (struct mp_ipc_ctx){
-        .log = mp_log_new(arg, global->log, "ipc"),
-        .client_api = client_api,
-    };
+    struct mp_ipc_ctx *arg = ipc_ctx_new(client_api, global);
 
     if (opts->ipc_client && opts->ipc_client[0]) {
         HANDLE h = INVALID_HANDLE_VALUE;
@@ -492,36 +632,16 @@ struct mp_ipc_ctx *mp_init_ipc(struct mp_client_api *client_api,
         }
     }
 
-    if (!opts->ipc_path || !*opts->ipc_path)
-        goto out;
-
-    // Ensure the path is a legal Win32 pipe name by prepending \\.\pipe\ if
-    // it's not already present. Qt's QLocalSocket uses the same logic, so
-    // cross-platform programs that use paths like /tmp/mpv-socket should just
-    // work. (Win32 converts this path to \Device\NamedPipe\tmp\mpv-socket)
-    if (!strncmp(opts->ipc_path, "\\\\.\\pipe\\", 9)) {
-        arg->path = mp_from_utf8(arg, opts->ipc_path);
-    } else {
-        char *path = talloc_asprintf(NULL, "\\\\.\\pipe\\%s", opts->ipc_path);
-        arg->path = mp_from_utf8(arg, path);
-        talloc_free(path);
+    if (opts->ipc_path && opts->ipc_path[0]) {
+        arg->path = get_pipe_path(arg, opts->ipc_path);
+        if (!ipc_create_server(arg) && arg->sd) {
+            MP_ERR(arg, "Couldn't create first pipe instance: %s\n",
+                   mp_LastError_to_str());
+        }
     }
 
-    if (!(arg->death_event = CreateEventW(NULL, TRUE, FALSE, NULL)))
-        goto out;
-
-    if (mp_thread_create(&arg->thread, ipc_thread, arg))
-        goto out;
-
     talloc_free(opts);
-    return arg;
-
-out:
-    if (arg->death_event)
-        CloseHandle(arg->death_event);
-    talloc_free(arg);
-    talloc_free(opts);
-    return NULL;
+    return ipc_start_server(arg);
 }
 
 void mp_uninit_ipc(struct mp_ipc_ctx *arg)
@@ -532,6 +652,101 @@ void mp_uninit_ipc(struct mp_ipc_ctx *arg)
     SetEvent(arg->death_event);
     mp_thread_join(arg->thread);
 
-    CloseHandle(arg->death_event);
-    talloc_free(arg);
+    // The thread closed it.
+    arg->server = INVALID_HANDLE_VALUE;
+    ipc_ctx_free(arg);
+}
+
+// Return whether the server end of the pipe was created by a process of the
+// same user as this one.
+static bool pipe_server_is_same_user(HANDLE h)
+{
+    ULONG pid;
+    if (!GetNamedPipeServerProcessId(h, &pid))
+        return false;
+
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return false;
+
+    char *server_sid = get_user_sid(process);
+    char *sid = get_user_sid(GetCurrentProcess());
+    bool same = server_sid && sid && !strcmp(server_sid, sid);
+
+    LocalFree(server_sid);
+    LocalFree(sid);
+    CloseHandle(process);
+    return same;
+}
+
+static bool send_data(HANDLE h, const char *data)
+{
+    size_t count = strlen(data);
+    while (count > 0) {
+        DWORD written;
+        if (!WriteFile(h, data, MPMIN(count, MAXDWORD), &written, NULL))
+            return false;
+        data  += written;
+        count -= written;
+    }
+
+    // Wait until the server has read everything before disconnecting. It
+    // processes all received commands even if it can't write the replies.
+    FlushFileBuffers(h);
+    return true;
+}
+
+struct mp_ipc_ctx *mp_init_instance(struct mp_client_api *client_api,
+                                    struct mpv_global *global, const char *name,
+                                    const char *msg, bool *forwarded)
+{
+    *forwarded = false;
+
+    struct mp_ipc_ctx *arg = ipc_ctx_new(client_api, global);
+    arg->instance = true;
+
+    // Pipe names are global, so make them unique per user and session.
+    char *sid = get_user_sid(GetCurrentProcess());
+    DWORD session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    if (sid) {
+        char *path = talloc_asprintf(NULL, "mpv-instance-%s-%s-%lu", name,
+                                     sid, (unsigned long)session);
+        arg->path = get_pipe_path(arg, path);
+        talloc_free(path);
+        LocalFree(sid);
+    }
+
+    // Creating the first pipe instance is atomic, so of multiple instances
+    // started at the same time only one listens, and the others send their
+    // files to it.
+    if (!arg->path || ipc_create_server(arg))
+        return ipc_start_server(arg);
+
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 10; i++) {
+        // Don't let the server impersonate this process.
+        h = CreateFileW(arg->path, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                        OPEN_EXISTING,
+                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        // All pipe instances are busy if the server is just accepting another
+        // client.
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY ||
+            !WaitNamedPipeW(arg->path, 1000))
+            break;
+    }
+
+    if (h != INVALID_HANDLE_VALUE) {
+        if (!pipe_server_is_same_user(h)) {
+            MP_WARN(arg, "The instance pipe belongs to another user.\n");
+        } else {
+            MP_VERBOSE(arg, "Another instance is listening.\n");
+            if (msg)
+                *forwarded = send_data(h, msg);
+        }
+        CloseHandle(h);
+    }
+
+    ipc_ctx_free(arg);
+    return NULL;
 }
