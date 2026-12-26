@@ -404,8 +404,6 @@ int mp_initialize(struct MPContext *mpctx, char **options)
         return 1; // register/unregister
 #endif
 
-    check_library_versions(mp_null_log, 0);
-
     if (!mpctx->playlist->num_entries && !opts->player_idle_mode &&
         options)
     {
