@@ -164,7 +164,10 @@ void mp_print_version(struct mp_log *log, int always)
     if (strcmp(mpv_builddate, "UNKNOWN"))
         mp_msg(log, v, " built on %s\n", mpv_builddate);
     mp_msg(log, v, "libplacebo version: %s\n", PL_VERSION);
-    check_library_versions(log, v);
+    char *libs = get_library_versions();
+    mp_msg(log, v, "%s", libs);
+    talloc_free(libs);
+    check_library_versions(log);
     // Only in verbose mode.
     if (!always) {
         mp_msg(log, MSGL_V, "Configuration: " CONFIGURATION "\n");

@@ -189,41 +189,51 @@ void uninit_libav(struct mpv_global *global)
 struct lib {
     const char *name;
     unsigned buildv;
-    unsigned runv;
+    unsigned (*runv)(void);
 };
 
-void check_library_versions(struct mp_log *log, int v)
-{
-    const struct lib libs[] = {
-        {"libavcodec",    LIBAVCODEC_VERSION_INT,    avcodec_version()},
+static const struct lib libs[] = {
+    {"libavcodec",    LIBAVCODEC_VERSION_INT,    avcodec_version},
 #if HAVE_LIBAVDEVICE
-        {"libavdevice",   LIBAVDEVICE_VERSION_INT,   avdevice_version()},
+    {"libavdevice",   LIBAVDEVICE_VERSION_INT,   avdevice_version},
 #endif
-        {"libavfilter",   LIBAVFILTER_VERSION_INT,   avfilter_version()},
-        {"libavformat",   LIBAVFORMAT_VERSION_INT,   avformat_version()},
-        {"libavutil",     LIBAVUTIL_VERSION_INT,     avutil_version()},
-        {"libswresample", LIBSWRESAMPLE_VERSION_INT, swresample_version()},
-        {"libswscale",    LIBSWSCALE_VERSION_INT,    swscale_version()},
-    };
+    {"libavfilter",   LIBAVFILTER_VERSION_INT,   avfilter_version},
+    {"libavformat",   LIBAVFORMAT_VERSION_INT,   avformat_version},
+    {"libavutil",     LIBAVUTIL_VERSION_INT,     avutil_version},
+    {"libswresample", LIBSWRESAMPLE_VERSION_INT, swresample_version},
+    {"libswscale",    LIBSWSCALE_VERSION_INT,    swscale_version},
+};
 
+char *get_library_versions(void)
+{
     const char *runtime_version = av_version_info();
-    mp_msg(log, v, "FFmpeg version: %s", FFMPEG_VERSION);
+    char *res = talloc_asprintf(NULL, "FFmpeg version: %s", FFMPEG_VERSION);
     if (strcmp(runtime_version, FFMPEG_VERSION))
-        mp_msg(log, v, " (runtime %s)", runtime_version);
-    mp_msg(log, v, "\n");
-    mp_msg(log, v, "FFmpeg library versions:\n");
+        res = talloc_asprintf_append(res, " (runtime %s)", runtime_version);
+    res = talloc_asprintf_append(res, "\nFFmpeg library versions:\n");
 
     for (int n = 0; n < MP_ARRAY_SIZE(libs); n++) {
         const struct lib *l = &libs[n];
-        mp_msg(log, v, "   %-15s %d.%d.%d", l->name, V(l->buildv));
-        if (l->buildv != l->runv)
-            mp_msg(log, v, " (runtime %d.%d.%d)", V(l->runv));
-        mp_msg(log, v, "\n");
-        if (l->buildv > l->runv ||
-            AV_VERSION_MAJOR(l->buildv) != AV_VERSION_MAJOR(l->runv))
+        unsigned runv = l->runv();
+        res = talloc_asprintf_append(res, "   %-15s %d.%d.%d", l->name, V(l->buildv));
+        if (l->buildv != runv)
+            res = talloc_asprintf_append(res, " (runtime %d.%d.%d)", V(runv));
+        res = talloc_asprintf_append(res, "\n");
+    }
+
+    return res;
+}
+
+void check_library_versions(struct mp_log *log)
+{
+    for (int n = 0; n < MP_ARRAY_SIZE(libs); n++) {
+        const struct lib *l = &libs[n];
+        unsigned runv = l->runv();
+        if (l->buildv > runv ||
+            AV_VERSION_MAJOR(l->buildv) != AV_VERSION_MAJOR(runv))
         {
             mp_fatal(log, "%s: build version %d.%d.%d incompatible with runtime version %d.%d.%d\n",
-                     l->name, V(l->buildv), V(l->runv));
+                     l->name, V(l->buildv), V(runv));
             exit(1);
         }
     }
