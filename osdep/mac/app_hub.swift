@@ -58,6 +58,9 @@ class AppHub: NSObject {
             option = OptionHelper(UnsafeMutablePointer(mpv), mp_client_get_global(mpv))
             input.option = option
             DispatchQueue.main.sync { menu = MenuBar(self) }
+#if HAVE_MACOS_TOUCHBAR
+            touchBar = TouchBar(self)
+#endif
         }
         if let bundlePath = option?.mac.macos_bundle_path, isBundle {
             let path = TypeHelper.toStringArray(bundlePath).joined(separator: ":") + ":" +
@@ -68,9 +71,6 @@ class AppHub: NSObject {
 
 #if HAVE_MACOS_MEDIA_PLAYER
         remote?.registerEvents()
-#endif
-#if HAVE_MACOS_TOUCHBAR
-        touchBar = TouchBar(self)
 #endif
         log.verbose("AppHub functionality initialised")
     }
