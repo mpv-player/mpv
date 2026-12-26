@@ -25,7 +25,7 @@ body:
   validations:
       required: false
 - type: textarea
-  id: other_info
+  id: other_information
   attributes:
       label: "Other Information"
       description: >
