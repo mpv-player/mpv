@@ -125,6 +125,8 @@ struct command_ctx {
     mpv_node mdata;
 
     int hwdec_osd_mode;
+    int edition_osd_mode;
+    uint64_t edition_osd_entry;
 
     double cached_window_scale;
 };
@@ -5755,6 +5757,17 @@ static void show_property_status(struct mp_cmd_ctx *cmd, const char *name, int r
     int osd_duration = opts->osd_duration;
     int osdl = cmd->msg_osd ? 1 : OSD_LEVEL_INVISIBLE;
 
+    // Coalesced commands can request a reload after this command returns.
+    // Wait for the playloop to see which edition the demuxer selected.
+    if (r == M_PROPERTY_OK && !strcmp(name, "edition") && mpctx->playing &&
+        mpctx->playing == mpctx->playlist->current &&
+        (cmd->cmd->coalesce || mpctx->stop_play == PT_CURRENT_ENTRY))
+    {
+        mpctx->command_ctx->edition_osd_mode = cmd->on_osd;
+        mpctx->command_ctx->edition_osd_entry = mpctx->playing->id;
+        return;
+    }
+
     if (r == M_PROPERTY_OK || r == M_PROPERTY_UNAVAILABLE) {
         show_property_osd(mpctx, name, cmd->on_osd);
         if (r == M_PROPERTY_UNAVAILABLE)
@@ -8336,8 +8349,10 @@ static void command_event(struct MPContext *mpctx, int event, void *arg)
         ctx->hwdec_osd_mode = 0;
     }
 
-    if (event == MPV_EVENT_IDLE)
+    if (event == MPV_EVENT_IDLE) {
+        ctx->edition_osd_mode = 0;
         run_command_opts(mpctx);
+    }
 
     if (event == MPV_EVENT_END_FILE)
         mp_msg_flush_status_line(mpctx->log, false);
@@ -8364,6 +8379,13 @@ static void command_event(struct MPContext *mpctx, int event, void *arg)
 void handle_command_updates(struct MPContext *mpctx)
 {
     struct command_ctx *ctx = mpctx->command_ctx;
+
+    if (ctx->edition_osd_mode && mpctx->playback_initialized && !mpctx->stop_play) {
+        int mode = ctx->edition_osd_mode;
+        ctx->edition_osd_mode = 0;
+        if (mpctx->playing && mpctx->playing->id == ctx->edition_osd_entry)
+            show_property_osd(mpctx, "edition", mode);
+    }
 
     // This is a bit messy: ao_hotplug wakes up the player, and then we have
     // to recheck the state. Then the client(s) will read the property.
