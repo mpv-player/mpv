@@ -33,6 +33,10 @@ void mp_client_send_property_changes(struct MPContext *mpctx);
 
 struct mpv_handle *mp_new_client(struct mp_client_api *clients, const char *name);
 struct mpv_handle *mp_new_weak_client(struct mp_client_api *clients, const char *name);
+// Run fn(arg) in a new thread, which has to destroy ctx right before it returns.
+// The core waits for the end of this thread before it's destroyed, so libmpv can
+// be unloaded after mpv_terminate_destroy(). Returns false if it can't be started.
+bool mp_client_start_thread(struct mpv_handle *ctx, void (*fn)(void *), void *arg);
 struct mp_log *mp_client_get_log(struct mpv_handle *ctx);
 struct mpv_global *mp_client_get_global(struct mpv_handle *ctx);
 
