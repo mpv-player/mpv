@@ -295,6 +295,9 @@ static bool configure_lavrr(struct priv *p, bool verbose)
     av_opt_set_int(p->avrctx, "phase_shift",        p->opts->phase_shift, 0);
     av_opt_set_int(p->avrctx, "linear_interp",      p->opts->linear, 0);
 
+    if (af_fmt_is_int(p->in_format) && af_fmt_to_bytes(p->in_format) <= 2)
+        av_opt_set_int(p->avrctx, "internal_sample_fmt", AV_SAMPLE_FMT_FLTP, 0);
+
     double cutoff = p->opts->cutoff;
     if (cutoff <= 0.0)
         cutoff = MPMAX(1.0 - 6.5 / (p->opts->filter_size + 8), 0.80);
