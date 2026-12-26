@@ -5428,7 +5428,7 @@ libavfilter, within the system audio API resampler, or any other places).
 
 ``--audio-resample-filter-size=<length>``
     Length of the filter with respect to the lower sampling rate. (default:
-    16)
+    32)
 
 ``--audio-resample-phase-shift=<count>``
     Log2 of the number of polyphase entries. (..., 10->1024, 11->2048,
@@ -5439,7 +5439,7 @@ libavfilter, within the system audio API resampler, or any other places).
 
 ``--audio-resample-linear=<yes|no>``
     If set then filters will be linearly interpolated between polyphase
-    entries. (default: no)
+    entries. (default: yes)
 
 ``--audio-normalize-downmix=<yes|no>``
     Enable/disable normalization if surround audio is downmixed to stereo
