@@ -209,7 +209,7 @@ class View: NSView, CALayerDelegate {
     }
 
     func canHideCursor() -> Bool {
-        guard let window = common.window else { return false }
+        guard let window = window else { return false }
         return !hasMouseDown && containsMouseLocation() && window.isKeyWindow
     }
 }
