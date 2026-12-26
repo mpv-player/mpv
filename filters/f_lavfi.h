@@ -31,6 +31,11 @@ struct mp_lavfi *mp_lavfi_create_filter(struct mp_filter *parent,
                                         char **graph_opts,
                                         const char *filter, char **filter_opts);
 
+// Delay graph initialization if wait_for_audio_start is true.
+// Otherwise, trim audio inputs to pts unless it is MP_NOPTS_VALUE.
+void mp_lavfi_set_audio_start_pts(struct mp_filter *f,
+                                  bool wait_for_audio_start, double pts);
+
 struct mp_log;
 // Print libavfilter list for --vf/--af
 void print_lavfi_help_list(struct mp_log *log, int media_type);
