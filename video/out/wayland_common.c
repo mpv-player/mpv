@@ -5053,7 +5053,7 @@ void vo_wayland_wait_frame(struct vo_wayland_state *wl)
         vblank_time = 1e9 / 60;
 
     // Completely arbitrary amount of additional time to wait.
-    vblank_time += 0.05 * vblank_time;
+    vblank_time *= 2;
     int64_t finish_time = mp_time_ns() + vblank_time;
 
     while (wl->frame_wait && finish_time > mp_time_ns()) {
