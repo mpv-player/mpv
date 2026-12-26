@@ -368,7 +368,7 @@ static int do_diseqc(int secfd, int sat_no, int polv, int hi_lo)
     struct diseqc_cmd cmd =  { {{0xe0, 0x10, 0x38, 0xf0, 0x00, 0x00}, 4}, 0 };
 
     /* param: high nibble: reset bits, low nibble set bits,
-     * bits are: option, position, polarizaion, band
+     * bits are: option, position, polarization, band
      */
     cmd.cmd.msg[3] = 0xf0 | (((sat_no * 4) & 0x0f) | (hi_lo ? 1 : 0) | (polv ? 0 : 2));
 

@@ -24,7 +24,7 @@ struct mpv_global;
 /**
  * Initializes the demux packet pool.
  *
- * This function creates a new shaderd demux packet pool. Should be done only
+ * This function creates a new shared demux packet pool. Should be done only
  * once per mpv context.
  *
  * @param global Pointer to the global context.
