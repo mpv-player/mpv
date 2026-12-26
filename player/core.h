@@ -185,6 +185,14 @@ struct vo_chain {
     bool underrun_signaled;
 };
 
+#define AO_SPEED_HIST_MAX 256
+
+struct ao_speed_seg {
+    double wall;
+    double speed;
+    double base_speed;
+};
+
 // Like vo_chain, for audio.
 struct ao_chain {
     struct mp_log *log;
@@ -202,6 +210,13 @@ struct ao_chain {
 
     bool out_eof;
     double last_out_pts;
+
+    // Tail-anchored history of (wall_duration, effective_speed, base_speed)
+    // segments written to the AO queue.
+    struct ao_speed_seg speed_hist[AO_SPEED_HIST_MAX];
+    int speed_hist_head;
+    int speed_hist_count;
+    double speed_hist_wall;
 
     double start_pts;
     bool start_pts_known;
@@ -521,6 +536,10 @@ void uninit_audio_decoder(struct MPContext *mpctx);
 void reinit_audio_decoder(struct MPContext *mpctx);
 int reinit_audio_filters(struct MPContext *mpctx);
 double playing_audio_pts(struct MPContext *mpctx);
+double playing_audio_pts_at(struct MPContext *mpctx, double wall_offset);
+double audio_media_to_wall(struct MPContext *mpctx, double media);
+double audio_speed_at_media(struct MPContext *mpctx, double media);
+double audio_playing_base_speed_at(struct MPContext *mpctx, double wall_offset);
 void fill_audio_out_buffers(struct MPContext *mpctx);
 double written_audio_pts(struct MPContext *mpctx);
 void clear_audio_output_buffers(struct MPContext *mpctx);
