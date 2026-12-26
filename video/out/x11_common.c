@@ -1237,6 +1237,18 @@ static void vo_x11_begin_dragging(struct vo *vo)
     }
 }
 
+// There is no way to tell which click activated the window. Consider a click
+// activating if the window is unfocused when it is pressed, in case the WM
+// focuses the window afterwards, or if it gained focus shortly before.
+// Without a WM or when embedded the window may never get focus, so only rely
+// on the timing then.
+static bool is_activating_click(struct vo_x11_state *x11)
+{
+    if (!x11->has_focus)
+        return x11->wm_type && x11->focus_gained_time;
+    return mp_time_ns() - x11->focus_gained_time < MP_TIME_MS_TO_NS(100);
+}
+
 void vo_x11_check_events(struct vo *vo)
 {
     struct vo_x11_state *x11 = vo->x11;
@@ -1292,6 +1304,10 @@ void vo_x11_check_events(struct vo *vo)
             break;
         }
         case FocusIn:
+            // Ignore focus returning after a keyboard grab, which isn't caused
+            // by a click.
+            if (!x11->has_focus && Event.xfocus.mode != NotifyUngrab)
+                x11->focus_gained_time = mp_time_ns();
             x11->has_focus = true;
             vo_update_cursor(vo);
             x11->pending_vo_events |= VO_EVENT_FOCUS;
@@ -1319,24 +1335,37 @@ void vo_x11_check_events(struct vo *vo)
                 break;
             mp_input_put_key(x11->input_ctx, MP_KEY_MOUSE_ENTER);
             break;
-        case ButtonPress:
+        case ButtonPress: {
             if (Event.xbutton.button - 1 >= MP_KEY_MOUSE_BTN_COUNT)
                 break;
-            mp_input_put_key(x11->input_ctx,
-                             (MP_MBTN_BASE + Event.xbutton.button - 1) |
-                             get_mods(Event.xbutton.state) | MP_KEY_STATE_DOWN);
+            int code = (MP_MBTN_BASE + Event.xbutton.button - 1) |
+                       get_mods(Event.xbutton.state) | MP_KEY_STATE_DOWN;
+            if (Event.xbutton.button == 1)
+                x11->activating_click_held = is_activating_click(x11);
+            if (Event.xbutton.button == 1 && x11->activating_click_held) {
+                mp_input_put_activating_click(x11->input_ctx, code);
+            } else {
+                mp_input_put_key(x11->input_ctx, code);
+            }
             long msg[4] = {XEMBED_REQUEST_FOCUS};
             vo_x11_xembed_send_message(x11, msg);
             x11->last_button_event = Event;
             break;
-        case ButtonRelease:
+        }
+        case ButtonRelease: {
             if (Event.xbutton.button - 1 >= MP_KEY_MOUSE_BTN_COUNT)
                 break;
-            mp_input_put_key(x11->input_ctx,
-                             (MP_MBTN_BASE + Event.xbutton.button - 1) |
-                             get_mods(Event.xbutton.state) | MP_KEY_STATE_UP);
+            int code = (MP_MBTN_BASE + Event.xbutton.button - 1) |
+                       get_mods(Event.xbutton.state) | MP_KEY_STATE_UP;
+            if (Event.xbutton.button == 1 && x11->activating_click_held) {
+                x11->activating_click_held = false;
+                mp_input_put_activating_click(x11->input_ctx, code);
+            } else {
+                mp_input_put_key(x11->input_ctx, code);
+            }
             x11->last_button_event = Event;
             break;
+        }
         case MapNotify:
             x11->window_hidden = false;
             x11->pseudo_mapped = true;

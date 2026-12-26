@@ -82,6 +82,11 @@ void mp_input_src_init_done(struct mp_input_src *src);
 // with modifiers applied. MP_INPUT_RELEASE_ALL is also a valid value.
 void mp_input_put_key(struct input_ctx *ictx, int code);
 
+// Like mp_input_put_key(), but for the press or release of the mouse button
+// that activated the window. Unless --input-ignore-activating-click=no, its
+// binding isn't run, but it can still begin VO dragging and a double click.
+void mp_input_put_activating_click(struct input_ctx *ictx, int code);
+
 // Like mp_input_put_key(), but ignore mouse disable option for mouse buttons.
 // value can be used like with mp_input_put_wheel(), use 1 if not applicable.
 void mp_input_put_key_artificial(struct input_ctx *ictx, int code, double value);

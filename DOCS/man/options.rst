@@ -4794,6 +4794,19 @@ Input
     ``N`` pixels while the mouse button is being held down (default: 3). This only
     affects VOs which support the ``begin-vo-dragging`` command.
 
+``--input-ignore-activating-click=<yes|no>``
+    Don't run the binding of an unmodified left mouse button click that
+    activates the mpv window, so that clicking an unfocused window to focus it
+    doesn't e.g. toggle pause (default: yes). If the activating click is the
+    first click of a double click, the binding of the second click isn't run
+    either. Window dragging and ``MBTN_LEFT_DBL`` are unaffected.
+
+    On Windows and macOS the activating click is reported by the OS. On X11 and
+    Wayland it is guessed: a click is considered activating if the window is
+    unfocused when it is pressed, or if the window gained focus less than 100 ms
+    before. On X11 without a window manager and when embedded with ``--wid``,
+    only the latter applies.
+
 ``--input-ime=<yes|no>``
     Enable keyboard input via an active input method (IME) connected to the VO.
     (default: no). The input popup window, if there is any, is always
