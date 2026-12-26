@@ -633,8 +633,11 @@ static bool accepts_packet(struct sd *sd, double min_pts)
 {
     struct sd_lavc_priv *priv = sd->priv;
 
-    double pts = priv->current_pts;
+    // Without a playback PTS (e.g. after a seek), the rendering PTS can still
+    // be the pre-seek position: keep every queued subtitle then.
+    double pts = MP_NOPTS_VALUE;
     if (min_pts != MP_NOPTS_VALUE) {
+        pts = priv->current_pts;
         // guard against bogus rendering PTS in the future.
         if (pts == MP_NOPTS_VALUE || min_pts < pts)
             pts = min_pts;
