@@ -36,6 +36,7 @@
 #include "demux/demux.h"
 #include "demux/packet_pool.h"
 #include "filters/f_decoder_wrapper.h"
+#include "filters/f_lavfi.h"
 #include "filters/filter_internal.h"
 #include "input/input.h"
 #include "misc/dispatch.h"
@@ -423,6 +424,18 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
         mpctx->hrseek_active = true;
         mpctx->hrseek_backstep = seek.type == MPSEEK_FRAMESTEP && seek.amount == -1;
         mpctx->hrseek_pts = seek_pts * mpctx->play_dir;
+
+        if (opts->initial_audio_sync && mpctx->ao_chain &&
+            mpctx->ao_chain->filter_src)
+        {
+            if (mpctx->vo_chain && mpctx->vo_chain->filter_src) {
+                double pts = mpctx->hrseek_pts - MPMAX(opts->audio_delay, 0);
+                mp_lavfi_set_audio_start_pts(mpctx->lavfi, false, pts);
+            } else {
+                // Wait for AO start to determine the audio start pts.
+                mp_lavfi_set_audio_start_pts(mpctx->lavfi, true, MP_NOPTS_VALUE);
+            }
+        }
 
         // allow decoder to drop frames before hrseek_pts
         bool hrseek_framedrop = !hr_seek_very_exact && opts->hr_seek_framedrop;

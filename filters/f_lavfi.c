@@ -437,6 +437,21 @@ static bool init_pads(struct lavfi *c)
         if (!pad->pending.type)
             return false;
 
+        // Most(?) FFmpeg audio filters mix samples from all inputs in order,
+        // and uses pts from its first input to drive playback, so trim the
+        // audio.
+        if (pad->pending.type == MP_FRAME_AUDIO &&
+            c->audio_start_pts != MP_NOPTS_VALUE)
+        {
+            struct mp_aframe *af = pad->pending.data;
+            mp_aframe_clip_timestamps(af, c->audio_start_pts, MP_NOPTS_VALUE);
+            if (!mp_aframe_get_size(af)) {
+                mp_frame_unref(&pad->pending);
+                mp_pin_out_request_data_next(pad->pin);
+                return false;
+            }
+        }
+
         if (mp_frame_is_data(pad->pending)) {
             mp_assert(pad->pending.type == pad->type);
 
