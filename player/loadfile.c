@@ -558,6 +558,16 @@ void add_demuxer_tracks(struct MPContext *mpctx, struct demuxer *demuxer)
         add_stream_track(mpctx, demuxer, demux_get_stream(demuxer, n));
 }
 
+// Score how well a track matches the preferred language list. For audio tracks,
+// the "orig" pseudo-language matches tracks flagged as the original language.
+static int match_track_lang(char **langs, const struct track *t)
+{
+    int score = mp_match_lang(langs, t->lang);
+    if (t->type == STREAM_AUDIO && t->original_track)
+        score = MPMAX(score, mp_match_lang(langs, "orig"));
+    return score;
+}
+
 /* Get the track wanted by the user.
  * tid is the track ID requested by the user (-2: deselect, -1: default)
  * lang is a string list, NULL is same as empty list
@@ -594,7 +604,7 @@ static bool compare_track(struct track *t1, struct track *t2, char **langs, bool
     }
     if (t1->auto_loaded != t2->auto_loaded)
         return !t1->auto_loaded;
-    int l1 = mp_match_lang(langs, t1->lang), l2 = mp_match_lang(langs, t2->lang);
+    int l1 = match_track_lang(langs, t1), l2 = match_track_lang(langs, t2);
     if (!os_langs && l1 != l2)
         return l1 > l2;
     if (t1->forced_select != t2->forced_select)
@@ -731,7 +741,7 @@ struct track *select_default_track(struct MPContext *mpctx, int order,
             bool audio_matches = mp_match_lang((char *[]){ (char *)audio_lang, NULL }, track->lang) > 0;
             bool forced = track->forced_track && (opts->subs_fallback_forced == 2 ||
                           (audio_matches && opts->subs_fallback_forced == 1));
-            bool lang_match = !os_langs && mp_match_lang(langs, track->lang) > 0;
+            bool lang_match = !os_langs && match_track_lang(langs, track) > 0;
             bool subs_fallback = (track->is_external && !track->no_default) || opts->subs_fallback == 2 ||
                                  (opts->subs_fallback == 1 && track->default_track);
             bool subs_matching_audio = (!mp_match_lang(langs, audio_lang) || opts->subs_with_matching_audio == 2 ||
