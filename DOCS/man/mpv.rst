@@ -1262,22 +1262,24 @@ Additional options that can be tried:
 RESUMING PLAYBACK
 =================
 
-mpv is capable of storing the playback position of the currently playing file
-and resume from there the next time that file is played. This is done with the
-commands ``quit-watch-later`` (bound to Shift+Q by default) and
-``write-watch-later-config``, and with the ``--save-position-on-quit`` option.
+mpv is capable of storing the playback state of the currently playing file and
+restore previously set options the next time that file is played. This is done
+with the commands ``quit-watch-later`` (bound to Shift+Q by default) and
+``write-watch-later-config``, and with the ``--write-watch-later`` option.
 
 The difference between always quitting with a key bound to ``quit-watch-later``
-and using ``--save-position-on-quit`` is that the latter will save the playback
-position even when mpv is closed with a method other than a keybinding, such as
+and using ``--write-watch-later`` is that the latter will save the playback
+state even when mpv is closed with a method other than a keybinding, such as
 clicking the close button in the window title bar. However if mpv is terminated
-abruptly and doesn't have the time to save, then the position will not be saved.
-For example, if you shutdown your system without closing mpv beforehand.
+abruptly and doesn't have the time to save, then the playback state will not be
+saved. For example, if you shutdown your system without closing mpv beforehand.
 
-mpv also stores options other than the playback position when they have been
-modified after playback began, for example the volume and selected audio/subtitles,
-and restores their values the next time the file is played. Which options are
-saved can be configured with the ``--watch-later-options`` option.
+The playback state that is saved can be inspected via
+``--help=watch-later-options`` and modified via ``--watch-later-options``.
+
+By default, mpv also stores options other than the playback position when they
+have been modified after playback began, for example the volume and selected
+audio/subtitles, and restores their values the next time the file is played.
 
 The options applied in this way are marked as file-local, and they are reset when
 playback of the file associated with it stops.

@@ -487,9 +487,11 @@ static int m_config_handle_special_options(struct m_config *config,
                                 strcmp(co->name, "help") == 0))
     {
         char *h = *(char **)data;
-        mp_info(config->log, "%s", mp_help_text);
-        if (h && h[0])
+        if (h && h[0]) {
             m_config_print_option_list(config, h);
+        } else {
+            mp_info(config->log, "%s", mp_help_text);
+        }
         return M_OPT_EXIT;
     }
 
