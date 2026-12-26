@@ -50,7 +50,7 @@ static int init(struct render_backend *ctx, mpv_render_param *params)
     p->renderer = mppl_video_init(ctx->log, ctx->global, p->gpu_ctx);
 
     ctx->hwdec_devs = hwdec_devices_create();
-    mppl_video_init_hwdecs(p->renderer, ctx->hwdec_devs, true);
+    mppl_video_init_hwdecs(p->renderer, ctx->hwdec_devs, false);
     ctx->driver_caps = VO_CAP_ROTATE90 | VO_CAP_VFLIP;
     return 0;
 }
