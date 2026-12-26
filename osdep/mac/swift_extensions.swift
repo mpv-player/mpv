@@ -53,6 +53,11 @@ extension NSEvent.ModifierFlags {
 }
 
 extension String {
+    init(taString: UnsafeMutablePointer<CChar>) {
+        self.init(cString: taString)
+        ta_free(taString)
+    }
+
     func isUrl() -> Bool {
         guard let regex = try? NSRegularExpression(pattern: "^(https?|ftp)://[^\\s/$.?#].[^\\s]*$",
                                                    options: .caseInsensitive) else {

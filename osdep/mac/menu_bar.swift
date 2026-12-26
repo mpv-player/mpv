@@ -184,7 +184,7 @@ class MenuBar: Menu, EventSubscriber {
             Config(name: "Release Notes…", action: #selector(url(_:)), target: self, url: "https://github.com/mpv-player/mpv/blob/master/RELEASE_NOTES"),
             Config(name: "Keyboard Shortcuts…", action: #selector(url(_:)), target: self, url: "https://github.com/mpv-player/mpv/blob/master/etc/input.conf"),
             Config(type: .separator),
-            Config(name: "Report Issue…", action: #selector(url(_:)), target: self, url: "https://github.com/mpv-player/mpv/issues/new/choose")
+            Config(name: "Report Issue…", action: #selector(url(_:)), target: self, url: String(taString: mp_get_issue_url()))
         ]
         if AppHub.shared.isBundle {
             helpMenuConfigs += [
