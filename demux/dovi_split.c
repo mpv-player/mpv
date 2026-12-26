@@ -197,6 +197,7 @@ struct demux_packet *mp_dovi_split_dispatch(struct mp_dovi_split *s,
         dp->pts = bl_dp->pts;
         dp->dts = bl_dp->dts;
         dp->duration = bl_dp->duration;
+        dp->pos = bl_dp->pos;
         dp->keyframe = bl_dp->keyframe;
         dp->stream = s->el->index;
     }
