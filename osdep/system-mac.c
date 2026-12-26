@@ -45,3 +45,21 @@ char *mp_get_system_version(void *talloc_ctx)
     talloc_free(tmp);
     return res;
 }
+
+const char *mp_get_issue_template(void)
+{
+    return "2_bug_report_macos.yml";
+}
+
+char *mp_get_other_information(void *talloc_ctx)
+{
+    char *version = mp_get_system_version(NULL);
+    char *res = talloc_asprintf(talloc_ctx,
+        "- macOS version: %s\n"
+        "- Source of mpv:\n"
+        "- Latest known working version:\n"
+        "- Issue started after the following happened:",
+        version);
+    talloc_free(version);
+    return res;
+}

@@ -22,3 +22,22 @@ char *mp_get_system_version(void *talloc_ctx)
 {
     return talloc_strdup(talloc_ctx, "");
 }
+
+const char *mp_get_issue_template(void)
+{
+    return "2_bug_report_windows.yml";
+}
+
+char *mp_get_other_information(void *talloc_ctx)
+{
+    char *version = mp_get_system_version(NULL);
+    char *res = talloc_asprintf(talloc_ctx,
+        "- Windows version: %s\n"
+        "- GPU model, driver and version:\n"
+        "- Source of mpv:\n"
+        "- Latest known working version:\n"
+        "- Issue started after the following happened:",
+        version);
+    talloc_free(version);
+    return res;
+}

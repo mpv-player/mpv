@@ -19,3 +19,7 @@
 
 // Return a system version string when available.
 char *mp_get_system_version(void *talloc_ctx);
+// Return the issue template file name.
+const char *mp_get_issue_template(void);
+// Return a formatted string for the Other Information field of the issue template.
+char *mp_get_other_information(void *talloc_ctx);
