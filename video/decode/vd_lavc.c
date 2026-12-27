@@ -886,7 +886,9 @@ static void init_avctx(struct mp_filter *vd)
     // decoding of the rest of the stream. The only currently known case is the
     // x264 build number (encoded in a SEI element), needed to enable a
     // workaround for broken 4:4:4 streams produced by older x264 versions.
-    if (lavc_codec->id == AV_CODEC_ID_H264 && c->first_packet) {
+    if (lavc_codec->id == AV_CODEC_ID_H264 && !lavc_codec->wrapper_name &&
+        c->first_packet)
+    {
         mp_set_av_packet(ctx->avpkt, c->first_packet, &ctx->codec_timebase);
         avcodec_send_packet(avctx, ctx->avpkt);
         avcodec_receive_frame(avctx, ctx->pic);
