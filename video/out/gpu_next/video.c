@@ -1034,17 +1034,22 @@ static bool image_icc_srgb(struct mppl_video *p, const struct mp_image *mpi)
     return icc && icc->csp.transfer == PL_COLOR_TRC_SRGB;
 }
 
-static struct pl_color_space get_image_csp(struct mppl_video *p, const struct mp_image *mpi)
+static struct pl_color_space get_profile_csp(struct mppl_video *p, struct pl_color_space csp,
+                                             const struct pl_icc_profile *profile)
 {
-    struct pl_color_space csp = mpi->params.color;
-    struct pl_icc_profile profile = get_image_profile(p, mpi);
-    pl_icc_object icc = get_image_icc(p, &profile);
+    pl_icc_object icc = get_image_icc(p, profile);
     if (icc) {
         csp.primaries = icc->containing_primaries;
         if (icc->csp.transfer)
             csp.transfer = icc->csp.transfer;
     }
     return csp;
+}
+
+static struct pl_color_space get_image_csp(struct mppl_video *p, const struct mp_image *mpi)
+{
+    struct pl_icc_profile profile = get_image_profile(p, mpi);
+    return get_profile_csp(p, mpi->params.color, &profile);
 }
 
 static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src,
