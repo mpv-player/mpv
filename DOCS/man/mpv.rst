@@ -900,7 +900,7 @@ the following options:
 
         Every profile has its own list of backed up values. If the backup
         already exists (e.g. if ``apply-profile name`` was called more than
-        once in a row), the existing backup is no changed. The restore operation
+        once in a row), the existing backup is not changed. The restore operation
         will remove the backup.
 
         It's important to know that restoring does not "undo" setting an option,

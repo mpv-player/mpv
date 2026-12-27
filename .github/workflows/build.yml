@@ -97,6 +97,9 @@ jobs:
         id: build
         run: |
           ./ci/build-mingw64.sh meson pack
+          cat artifact/build-details.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          CONTAINER_ID: ${{ job.container.id }}
 
       - name: Print meson log
         if: ${{ failure() && steps.build.outcome == 'failure' }}
@@ -157,6 +160,9 @@ jobs:
         id: build
         run: |
           ./ci/build-mingw64-full.sh
+          cat artifact/build-details.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          CONTAINER_ID: ${{ job.container.id }}
 
       - name: Print meson log
         if: ${{ failure() && steps.build.outcome == 'failure' }}
@@ -283,6 +289,7 @@ jobs:
           Import-Module "$env:VS\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $env:VS -SkipAutomaticLocation -DevCmdArguments "-arch=${{ matrix.arch }} -host_arch=${{ matrix.arch }}"
           ./ci/build-win32.ps1
+          Get-Content build/build-details.md >> $env:GITHUB_STEP_SUMMARY
 
       - name: Print build log
         if: ${{ failure() && steps.build.outcome == 'failure' }}
@@ -321,6 +328,7 @@ jobs:
             build/mpv.???
             build/mpv-*.bat
             build/vulkan-*.dll
+            build/build-details.md
             !build/mpv.lib
             !build/mpv.pdb
 
@@ -347,12 +355,12 @@ jobs:
             target-os: "macos-15-arm"
           - os: "macos-15-intel"
             target-os: "macos-15-intel"
-            homebrew: "956fbd2598f7b0bc3c7ef72edaa622e19415f6c9"
+            homebrew: "c61691019dd137cdf413c17de3f10217a61608a9"
           - os: "macos-26"
             target-os: "macos-26-arm"
           - os: "macos-26-intel"
             target-os: "macos-26-intel"
-            homebrew: "d2c61af67cd857f003d0293cf1d26b59351a85f7"
+            homebrew: "c61691019dd137cdf413c17de3f10217a61608a9"
           - os: "xcode-27"
             target-os: "macos-27-arm"
             xcode: "Xcode_27.2"
@@ -364,15 +372,6 @@ jobs:
             target: "10.15"
     steps:
       - uses: actions/checkout@v7
-
-      - name: Remove stray upstream python binary symlinks under /usr/local
-        run: |
-          find /usr/local/bin -lname '*/Library/Frameworks/Python.framework/*' -delete -print
-          brew unlink python && brew link --overwrite python
-
-      - name: Unlink pkg-config if the CI runner happens to have it already installed
-        run: |
-          find "$(brew config | grep HOMEBREW_PREFIX | cut -f 2- -d ' ')/bin" -lname '*/pkg-config@0*/*' -print -exec brew unlink pkg-config@0.29.2 \; -quit
 
       - name: Change Xcode version
         if: ${{ matrix.xcode != '' }}
@@ -398,9 +397,11 @@ jobs:
         run: |
           if [[ -n "${{ matrix.homebrew }}" ]]; then
             export HOMEBREW_NO_AUTO_UPDATE=1
-            cd "$(brew --repo homebrew/core)"
-            git fetch --depth=1 origin ${{ matrix.homebrew }}
-            git checkout --force ${{ matrix.homebrew }}
+            export HOMEBREW_NO_INSTALL_FROM_API=1
+            CORE_REPO="$(brew --repo homebrew/core)"
+            git clone --depth=1 --no-checkout --filter=blob:none https://github.com/Homebrew/homebrew-core.git "$CORE_REPO"
+            git -C "$CORE_REPO" fetch --depth=1 origin ${{ matrix.homebrew }}
+            git -C "$CORE_REPO" checkout --force ${{ matrix.homebrew }}
           else
             brew update
           fi
@@ -412,14 +413,16 @@ jobs:
           brew install -q --only-dependencies libplacebo
           brew deps ffmpeg-full | grep -v "^libplacebo$" | xargs brew install -q
           brew list libplacebo &>/dev/null && brew upgrade --fetch-HEAD libplacebo || brew install -q --HEAD libplacebo
+          brew link libplacebo
           brew list ffmpeg-full &>/dev/null && brew upgrade --fetch-HEAD ffmpeg-full || brew install -q --HEAD ffmpeg-full
-          brew link libplacebo ffmpeg-full
+          brew link ffmpeg-full
           brew cleanup -s
 
       - name: Build with meson
         id: build
         run: |
           ./ci/build-macos.sh
+          cat build-details.md >> "$GITHUB_STEP_SUMMARY"
         env:
           TRAVIS_OS_NAME: "${{ matrix.os }}"
           SWIFT_FLAGS: "${{ matrix.swift }}"
@@ -459,7 +462,9 @@ jobs:
         if: ${{ matrix.target-os != 'test' }}
         with:
           name: ${{ steps.artifact.outputs.name }}
-          path: mpv.tar.gz
+          path: |
+            mpv.tar.gz
+            build-details.md
 
       - name: Save Cache
         uses: actions/cache/save@v6

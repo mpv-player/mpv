@@ -26,6 +26,9 @@
 #include "vo.h"
 #include "xdg-activation-v1.h"
 
+#define MP_WL_RELEASE_OR_DESTROY(type, object, since) \
+    (type##_get_version(object) >= (since) ? type##_release : type##_destroy)(object)
+
 struct compositor_format;
 struct vo_wayland_seat;
 struct vo_wayland_tranche;

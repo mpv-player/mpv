@@ -86,6 +86,12 @@ enum blend_subs_mode {
     BLEND_SUBS_VIDEO,
 };
 
+enum interpolation_mode {
+    INTERPOLATION_NO = 0,
+    INTERPOLATION_YES,
+    INTERPOLATION_MOTION,
+};
+
 enum tone_mapping {
     TONE_MAPPING_AUTO,
     TONE_MAPPING_CLIP,
@@ -166,7 +172,7 @@ struct gl_video_opts {
     struct m_color background_color;
     struct m_color background_tile_color[2];
     int background_tile_size;
-    bool interpolation;
+    int interpolation;
     float interpolation_threshold;
     int blend_subs;
     char **user_shaders;

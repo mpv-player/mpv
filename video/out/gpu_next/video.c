@@ -135,6 +135,8 @@ struct mppl_video {
     struct overlay_state osd_state;
 
     uint64_t last_id;
+    double queue_pts[VO_MAX_REQ_FRAMES];
+    double queue_pts_offset;
     uint64_t osd_sync;
     double last_pts;
     bool is_interpolated;
@@ -143,7 +145,7 @@ struct mppl_video {
     bool flush_cache;
     bool paused;
     float last_ref_luma;
-    int last_srgb_power22;
+    enum pl_color_transfer srgb_input_trc;
     int req_frames;
 
     pl_options pars;
@@ -159,6 +161,9 @@ struct mppl_video {
     struct pl_icc_params icc_params;
     char *icc_path;
     pl_icc_object icc_profile;
+    bool use_embedded_icc;
+    pl_icc_object image_icc;  // Last opened embedded profile
+    uint64_t image_icc_signature;
 
     // Cached shaders, preserved across options updates
     struct user_hook *user_hooks;
@@ -167,6 +172,7 @@ struct mppl_video {
     // Performance data of last frame
     struct frame_info perf_fresh;
     struct frame_info perf_redraw;
+    struct frame_info perf_motion;
 
     struct mp_image_params image_params;
 
@@ -190,6 +196,11 @@ struct gl_next_opts {
     float background_blur_radius;
     float corner_rounding;
     bool inter_preserve;
+#if PL_API_VER >= 418
+    int frame_interp_algo;
+    int frame_interp_visualize;
+    struct pl_frame_interp_params frame_interp_params;
+#endif
     struct user_lut lut;
     struct user_lut image_lut;
     struct user_lut target_lut;
@@ -234,6 +245,35 @@ const struct m_sub_options gl_next_conf = {
         {"background-blur-radius", OPT_FLOAT(background_blur_radius)},
         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
+#if PL_API_VER >= 418
+        {"motion-algo", OPT_CHOICE(frame_interp_algo,
+            {"gather",    PL_FRAME_INTERP_GATHER},
+            {"visualize", PL_FRAME_INTERP_VISUALIZE})},
+        {"motion-visualize", OPT_CHOICE(frame_interp_visualize,
+            {"flow",      PL_MOTION_VISUALIZE_FLOW},
+            {"quality",   PL_MOTION_VISUALIZE_QUALITY},
+            {"occlusion", PL_MOTION_VISUALIZE_OCCLUSION})},
+        {"motion-strength", OPT_FLOAT(frame_interp_params.strength),
+            M_RANGE(-1, 1)},
+        {"motion-trace-steps", OPT_INT(frame_interp_params.trace_steps),
+            M_RANGE(0, 16)},
+        {"motion-block-size-coarse",
+            OPT_INT(frame_interp_params.motion.block_size_coarse), M_RANGE(2, 64)},
+        {"motion-block-size-fine",
+            OPT_INT(frame_interp_params.motion.block_size_fine), M_RANGE(1, 64)},
+        {"motion-pyramid-levels",
+            OPT_CHOICE(frame_interp_params.motion.pyramid_levels, {"auto", 0}), M_RANGE(1, 16)},
+        {"motion-search-radius-coarse",
+            OPT_INT(frame_interp_params.motion.search_radius_coarse), M_RANGE(0, 32)},
+        {"motion-search-radius-fine",
+            OPT_INT(frame_interp_params.motion.search_radius_fine), M_RANGE(0, 32)},
+        {"motion-inpaint-threshold",
+            OPT_FLOAT(frame_interp_params.motion.inpaint_threshold), M_RANGE(0, 1)},
+        {"motion-scale",
+            OPT_FLOAT(frame_interp_params.motion.scale), M_RANGE(0.5, 1)},
+        {"motion-quality-radius",
+            OPT_FLOAT(frame_interp_params.motion.quality_radius), M_RANGE(0, 1)},
+#endif
         {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
         {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
         {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
@@ -251,6 +291,9 @@ const struct m_sub_options gl_next_conf = {
         .border_background = BACKGROUND_COLOR,
         .background_blur_radius = 16.0f,
         .inter_preserve = true,
+#if PL_API_VER >= 418
+        .frame_interp_params = { PL_FRAME_INTERP_DEFAULTS },
+#endif
         .image_subs_hdr_peak = 1000,
         .target_hint = -1,
         .target_hint_strict = true,
@@ -282,9 +325,10 @@ static void free_dr_buf(void *opaque, uint8_t *data)
 
     for (int i = 0; i < p->num_dr_buffers; i++) {
         if (p->dr_buffers[i]->data == data) {
-            pl_buf_destroy(p->gpu, &p->dr_buffers[i]);
+            pl_buf buf = p->dr_buffers[i];
             MP_TARRAY_REMOVE_AT(p->dr_buffers, p->num_dr_buffers, i);
             mp_mutex_unlock(&p->dr_lock);
+            pl_buf_destroy(p->gpu, &buf);
             return;
         }
     }
@@ -883,6 +927,18 @@ static float get_ref_luma(struct mppl_video *p)
     return p->display_ref_luma;
 }
 
+// The sRGB EOTF is a pure gamma 2.2 function. See reference display in
+// IEC 61966-2-1-1999.
+static enum pl_color_transfer get_srgb_input_trc(struct mppl_video *p, pl_icc_object icc)
+{
+    const struct gl_video_opts *opts = p->opts_cache->opts;
+    // The display profile delinearizes with its own curve, match it.
+    if (opts->treat_srgb_as_power22 & 4 && icc && icc->csp.transfer == PL_COLOR_TRC_SRGB)
+        return PL_COLOR_TRC_SRGB;
+
+    return opts->treat_srgb_as_power22 & 1 ? PL_COLOR_TRC_GAMMA22 : PL_COLOR_TRC_SRGB;
+}
+
 static bool use_ref_luma(const struct pl_color_space *csp, const struct pl_color_space *target_csp)
 {
     if (!pl_color_transfer_is_hdr(csp->transfer))
@@ -944,6 +1000,53 @@ static bool upload_planes_sw(struct mppl_video *p, pl_gpu gpu, struct mp_image *
     return true;
 }
 
+static struct pl_icc_profile get_image_profile(struct mppl_video *p, const struct mp_image *mpi)
+{
+    if (!p->use_embedded_icc || !mpi->icc_profile)
+        return (struct pl_icc_profile){0};
+
+    struct pl_icc_profile profile = {
+        .data = mpi->icc_profile->data,
+        .len = mpi->icc_profile->size,
+    };
+
+    // Compute a unique signature for any attached ICC profile. Wasteful in
+    // theory if the ICC profile is the same for multiple frames, but in
+    // practice ICC profiles are overwhelmingly going to be attached to
+    // still images so it shouldn't matter.
+    pl_icc_profile_compute_signature(&profile);
+    return profile;
+}
+
+static pl_icc_object get_image_icc(struct mppl_video *p, const struct pl_icc_profile *profile)
+{
+    if (profile->signature != p->image_icc_signature) {
+        pl_icc_update(p->pllog, &p->image_icc, profile, NULL);
+        p->image_icc_signature = profile->signature;
+    }
+    return p->image_icc;
+}
+
+static bool image_icc_srgb(struct mppl_video *p, const struct mp_image *mpi)
+{
+    struct pl_icc_profile profile = get_image_profile(p, mpi);
+    pl_icc_object icc = get_image_icc(p, &profile);
+    return icc && icc->csp.transfer == PL_COLOR_TRC_SRGB;
+}
+
+static struct pl_color_space get_image_csp(struct mppl_video *p, const struct mp_image *mpi)
+{
+    struct pl_color_space csp = mpi->params.color;
+    struct pl_icc_profile profile = get_image_profile(p, mpi);
+    pl_icc_object icc = get_image_icc(p, &profile);
+    if (icc) {
+        csp.primaries = icc->containing_primaries;
+        if (icc->csp.transfer)
+            csp.transfer = icc->csp.transfer;
+    }
+    return csp;
+}
+
 static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src,
                       struct pl_frame *frame)
 {
@@ -971,24 +1074,17 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
     *frame = (struct pl_frame) {
         .color = par.color,
         .repr = par.repr,
-        .profile = {
-            .data = mpi->icc_profile ? mpi->icc_profile->data : NULL,
-            .len = mpi->icc_profile ? mpi->icc_profile->size : 0,
-        },
+        .profile = get_image_profile(p, mpi),
         .rotation = par.rotate / 90,
         .user_data = mpi,
     };
 
-    const struct gl_video_opts *opts = p->opts_cache->opts;
     float ref_luma;
     if (!pl_color_transfer_is_hdr(frame->color.transfer) && (ref_luma = get_ref_luma(p)))
         frame->color.hdr.max_luma = ref_luma;
 
-    if (opts->treat_srgb_as_power22 & 1 && frame->color.transfer == PL_COLOR_TRC_SRGB) {
-        // The sRGB EOTF is a pure gamma 2.2 function. See reference display in
-        // IEC 61966-2-1-1999. Linearize sRGB to display light.
-        frame->color.transfer = PL_COLOR_TRC_GAMMA22;
-    }
+    if (frame->color.transfer == PL_COLOR_TRC_SRGB)
+        frame->color.transfer = p->srgb_input_trc;
 
     if (fp->hwdec) {
         p->sw_upload_perf.count = 0;
@@ -1062,12 +1158,6 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
     if (mpi->film_grain)
         pl_film_grain_from_av(&frame->film_grain, (AVFilmGrainParams *) mpi->film_grain->data);
 
-    // Compute a unique signature for any attached ICC profile. Wasteful in
-    // theory if the ICC profile is the same for multiple frames, but in
-    // practice ICC profiles are overwhelmingly going to be attached to
-    // still images so it shouldn't matter.
-    pl_icc_profile_compute_signature(&frame->profile);
-
     // Update LUT attached to this frame
     update_lut(p, &p->next_opts->image_lut);
     frame->lut = p->next_opts->image_lut.lut;
@@ -1111,8 +1201,15 @@ static void info_callback(void *priv, const struct pl_render_info *info)
     switch (info->stage) {
     case PL_RENDER_STAGE_FRAME: frame = &p->perf_fresh; break;
     case PL_RENDER_STAGE_BLEND: frame = &p->perf_redraw; break;
-    default: abort();
+#if PL_API_VER >= 391
+    case PL_RENDER_STAGE_MOTION: frame = &p->perf_motion; break;
+#endif
+    default: return;
     }
+
+    // The motion estimation of a frame runs after its own passes.
+    if (frame == &p->perf_fresh && !info->index)
+        p->perf_motion.count = 0;
 
     frame->count = info->index + 1;
     pl_dispatch_info_move(&frame->info[info->index], info->pass);
@@ -1304,6 +1401,10 @@ static struct frame_params get_frame_params(struct mppl_video *p, struct vo_fram
     params.preserve_mixing_cache = p->next_opts->inter_preserve && !frame->still;
     if (frame->still || p->paused)
         params.frame_mixer = NULL;
+#if PL_API_VER >= 418
+    if (!can_interpolate)
+        params.frame_interp_params = NULL;
+#endif
 
     if (frame->current && frame->current->params.vflip) {
         pl_matrix2x2 m = { .m = {{1, 0}, {0, -1}}, };
@@ -1314,6 +1415,15 @@ static struct frame_params get_frame_params(struct mppl_video *p, struct vo_fram
     }
 
     return (struct frame_params){ params, can_interpolate, pts_offset };
+}
+
+// PTS of the current frame in the queue. A frame that was not pushed yet is
+// assumed to have the same offset as the last pushed one.
+static double frame_queue_pts(struct mppl_video *p, struct vo_frame *frame)
+{
+    if (frame->frame_id > p->last_id)
+        return frame->current->pts + p->queue_pts_offset;
+    return p->queue_pts[frame->frame_id % VO_MAX_REQ_FRAMES];
 }
 
 static void reset_queue(struct mppl_video *p)
@@ -1338,8 +1448,10 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
 
     // Reset the queue to map the frame again with new value.
     float ref_luma = get_ref_luma(p);
-    p->want_reset = p->want_reset || p->last_ref_luma != ref_luma;
+    enum pl_color_transfer srgb_trc = get_srgb_input_trc(p, p->icc_profile);
+    p->want_reset = p->want_reset || p->last_ref_luma != ref_luma || p->srgb_input_trc != srgb_trc;
     p->last_ref_luma = ref_luma;
+    p->srgb_input_trc = srgb_trc;
 
     // Frames up to last_id were pushed before the seek. Redraws of them keep
     // the queue as it is, the reset happens with the first new frame.
@@ -1360,10 +1472,10 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
     struct pl_source_frame vpts;
     if (frame->current && !p->want_reset && !p->want_seek_reset) {
         if (pl_queue_peek(p->queue, 0, &vpts) &&
-            frame->current->pts + MPMAX(0, pts_offset) < vpts.pts)
+            frame_queue_pts(p, frame) + MPMAX(0, pts_offset) < vpts.pts)
         {
             MP_VERBOSE(p, "Forcing queue refill, PTS(%f + %f | %f) < VPTS(%f)\n",
-                       frame->current->pts, pts_offset,
+                       frame_queue_pts(p, frame), pts_offset,
                        frame->ideal_frame_vsync_duration, vpts.pts);
             p->want_reset = true;
         }
@@ -1371,7 +1483,7 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
 
     // Push all incoming frames into the frame queue
     for (int n = 0; n < frame->num_frames; n++) {
-        int id = frame->frame_id + n;
+        uint64_t id = frame->frame_id + n;
 
         if (p->want_reset)
             reset_queue(p);
@@ -1389,8 +1501,18 @@ void mppl_video_begin_frame(struct mppl_video *p, struct vo_frame *frame,
         mpi->priv = fp;
         fp->p = p;
 
+        // Un-round the PTS relative to the last pushed frame, which may be
+        // more than one frame back. If that fails, keep the offset of that
+        // frame to preserve the distance between them.
+        double pts = mpi->pts;
+        double prev = p->queue_pts[p->last_id % VO_MAX_REQ_FRAMES];
+        if (p->last_id && !mp_pts_unround(prev, frame->approx_duration * (id - p->last_id), &pts))
+            pts += p->queue_pts_offset;
+        p->queue_pts_offset = pts - mpi->pts;
+        p->queue_pts[id % VO_MAX_REQ_FRAMES] = pts;
+
         pl_queue_push(p->queue, &(struct pl_source_frame) {
-            .pts = mpi->pts,
+            .pts = pts,
             .duration = can_interpolate ? frame->approx_duration : 0,
             .frame_data = mpi,
             .map = map_frame,
@@ -1445,7 +1567,8 @@ enum mppl_video_hint mppl_video_get_target_hint(struct mppl_video *p, struct vo_
     bool target_hint = p->next_opts->target_hint == 1 ||
                        (p->next_opts->target_hint == -1 && !target_unknown);
     if (target_hint && frame->current) {
-        const struct pl_color_space *source = &frame->current->params.color;
+        struct pl_color_space image_csp = get_image_csp(p, frame->current);
+        const struct pl_color_space *source = &image_csp;
         const struct pl_color_space *target = &target_csp;
         hint = *source;
         // Apply target contrast to the hint, this is important for SDR, because
@@ -1563,7 +1686,7 @@ void mppl_video_skip_frame(struct mppl_video *p, struct vo_frame *frame)
     if (frame->current) {
         // Advance the queue state to the current PTS to discard unused frames
         struct pl_queue_params qparams = *pl_queue_params(
-            .pts = frame->current->pts + fpar.pts_offset,
+            .pts = frame_queue_pts(p, frame) + fpar.pts_offset,
             .radius = pl_frame_mix_radius(&fpar.params),
             .vsync_duration = fpar.can_interpolate ? frame->ideal_frame_vsync_duration : 0,
             .drift_compensation = 0,
@@ -1612,17 +1735,20 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
         ((opts->sdr_adjust_gamma == 0 && opts->target_trc == PL_COLOR_TRC_UNKNOWN) ||
          opts->sdr_adjust_gamma == -1))
     {
-        switch (frame->current->params.color.transfer) {
+        enum pl_color_transfer image_trc = get_image_csp(p, frame->current).transfer;
+        switch (image_trc) {
         case PL_COLOR_TRC_BT_1886:
         case PL_COLOR_TRC_GAMMA22:
         case PL_COLOR_TRC_SRGB:
-            target.color.transfer = frame->current->params.color.transfer;
+            target.color.transfer = image_trc;
         }
     }
     if (target.color.transfer == PL_COLOR_TRC_SRGB) {
         // sRGB reference display is pure 2.2 power function, see IEC 61966-2-1-1999.
         if (opts->treat_srgb_as_power22 & 2)
             target.color.transfer = PL_COLOR_TRC_GAMMA22;
+        if (opts->treat_srgb_as_power22 & 4 && frame->current && image_icc_srgb(p, frame->current))
+            target.color.transfer = PL_COLOR_TRC_SRGB;
 
         // TODO: Vulkan on Wayland currently interprets VK_COLOR_SPACE_SRGB_NONLINEAR_KHR
         // in ambiguous way, depending if compositor advertises sRGB support.
@@ -1659,8 +1785,9 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
     struct pl_frame_mix mix = {0};
     if (frame->current) {
         // Update queue state
+        double pts = frame_queue_pts(p, frame);
         struct pl_queue_params qparams = *pl_queue_params(
-            .pts = frame->current->pts + pts_offset,
+            .pts = pts + pts_offset,
             .radius = pl_frame_mix_radius(&params),
             .vsync_duration = can_interpolate ? frame->ideal_frame_vsync_duration : 0,
             .interpolation_threshold = opts->interpolation_threshold,
@@ -1673,8 +1800,8 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
         // this case, start from the first available frame.
         struct pl_source_frame first;
         if (pl_queue_peek(p->queue, 0, &first) && qparams.pts < first.pts) {
-            if (first.pts != frame->current->pts)
-                MP_VERBOSE(p, "Current PTS(%f) != VPTS(%f)\n", frame->current->pts, first.pts);
+            if (first.pts != pts)
+                MP_VERBOSE(p, "Current PTS(%f) != VPTS(%f)\n", pts, first.pts);
             MP_VERBOSE(p, "Clamping first frame PTS from %f to %f\n", qparams.pts, first.pts);
             qparams.pts = first.pts;
         }
@@ -1886,6 +2013,10 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
     // to be independent of the system reference luminance.
     if (!pl_color_transfer_is_hdr(image.color.transfer))
         image.color.hdr.max_luma = 0;
+
+    // The display profile does not apply to video screenshots either.
+    if (!args->scaled && image.color.transfer == PL_COLOR_TRC_SRGB)
+        image.color.transfer = get_srgb_input_trc(p, NULL);
 
     struct mp_rect src = p->src, dst = p->dst;
     struct mp_osd_res osd = p->osd_res;
@@ -2164,6 +2295,7 @@ void mppl_video_perfdata(struct mppl_video *p, struct voctrl_performance_data *p
 {
     copy_frame_info_to_mp(&p->perf_fresh, &perf->fresh, &p->hwdec.perf, &p->sw_upload_perf);
     copy_frame_info_to_mp(&p->perf_redraw, &perf->redraw, NULL, NULL);
+    copy_frame_info_to_mp(&p->perf_motion, &perf->motion, NULL, NULL);
 }
 
 void mppl_video_load_hwdecs(struct mppl_video *p, struct mp_hwdec_devices *devs,
@@ -2391,11 +2523,13 @@ void mppl_video_uninit(struct mppl_video *p)
     pl_lut_free(&p->next_opts->target_lut.lut);
 
     pl_icc_close(&p->icc_profile);
+    pl_icc_close(&p->image_icc);
     pl_renderer_destroy(&p->rr);
 
     for (int i = 0; i < VO_PASS_PERF_MAX; ++i) {
         pl_shader_info_deref(&p->perf_fresh.info[i].shader);
         pl_shader_info_deref(&p->perf_redraw.info[i].shader);
+        pl_shader_info_deref(&p->perf_motion.info[i].shader);
     }
 
     pl_options_free(&p->pars);
@@ -2572,6 +2706,11 @@ static void update_icc_opts(struct mppl_video *p, const struct mp_icc_opts *opts
 {
     if (!opts)
         return;
+
+    if (p->use_embedded_icc != opts->use_embedded) {
+        p->use_embedded_icc = opts->use_embedded;
+        p->want_reset = true;
+    }
 
     if (!opts->profile_auto && !p->icc_path) {
         // Un-set any auto-loaded profiles if icc-profile-auto was disabled
@@ -2760,6 +2899,17 @@ static void update_render_options(struct mppl_video *p)
     pars->params.downscaler = map_scaler(p, SCALER_DSCALE);
     pars->params.plane_upscaler = map_scaler(p, SCALER_CSCALE);
     pars->params.frame_mixer = opts->interpolation ? map_scaler(p, SCALER_TSCALE) : NULL;
+#if PL_API_VER >= 418
+    pars->params.frame_interp_params =
+        opts->interpolation == INTERPOLATION_MOTION ? &pars->frame_interp_params : NULL;
+    pars->frame_interp_params = p->next_opts->frame_interp_params;
+    pars->frame_interp_params.algo = p->next_opts->frame_interp_algo;
+    pars->frame_interp_params.visualize = p->next_opts->frame_interp_visualize;
+    // Reset frame interpolation errors before applying new settings.
+    pl_renderer_reset_errors(p->rr, &(struct pl_render_errors){
+        .errors = PL_RENDER_ERR_FRAME_INTERPOLATION,
+    });
+#endif
 
     // Request as many frames as required from the decoder, depending on the
     // speed VPS/FPS ratio libplacebo may need more frames. Request frames up to
@@ -2870,9 +3020,4 @@ static void update_render_options(struct mppl_video *p)
 
     MP_DBG(p, "Render options updated, flushing renderer cache.\n");
     p->flush_cache = p->paused || !p->next_opts->inter_preserve;
-
-    // This option is baked into mapped frames. Reset the queue to map the
-    // queued frames again.
-    p->want_reset = p->want_reset || ((p->last_srgb_power22 ^ opts->treat_srgb_as_power22) & 1);
-    p->last_srgb_power22 = opts->treat_srgb_as_power22;
 }

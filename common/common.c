@@ -435,3 +435,17 @@ int64_t mp_gcd(int64_t x, int64_t y)
 {
     return av_gcd(x, y);
 }
+
+// Undo the rounding of container timestamps, which makes frame durations
+// uneven. Replace *pts with prev + duration if they are within the rounding
+// tolerance, prev being the un-rounded timestamp of the previous frame. Move
+// the result slightly towards the original, so the error of an approximate
+// duration doesn't accumulate. Return whether *pts was replaced.
+bool mp_pts_unround(double prev, double duration, double *pts)
+{
+    double unrounded = prev + duration;
+    bool rounded = duration > 0 && fabs(*pts - unrounded) < MP_PTS_ROUNDING_TOLERANCE;
+    if (rounded)
+        *pts = unrounded + (*pts - unrounded) / 64;
+    return rounded;
+}

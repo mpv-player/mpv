@@ -32,7 +32,11 @@
 struct mpvk_ctx {
     pl_log pllog;
     pl_vk_inst vkinst;
+    const char *const *inst_extensions;
+    int num_inst_extensions;
     pl_vulkan vulkan;
+    struct pl_vulkan_queue *extra_queues;
+    int num_extra_queues;
     pl_gpu gpu; // points to vulkan->gpu for convenience
     pl_swapchain swapchain;
     VkSurfaceKHR surface;

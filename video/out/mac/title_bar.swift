@@ -29,19 +29,6 @@ class TitleBar: NSVisualEffectView {
         return ([.closeButton, .miniaturizeButton, .zoomButton] as [NSWindow.ButtonType]).compactMap { common.window?.standardWindowButton($0) }
     }
 
-    override var material: NSVisualEffectView.Material {
-        get { return super.material }
-        set {
-            super.material = newValue
-            // fix for broken deprecated materials
-            if material == .light || material == .dark || material == .mediumLight || material == .ultraDark {
-                state = .active
-            } else {
-                state = .followsWindowActiveState
-            }
-        }
-    }
-
     init(frame: NSRect, window: NSWindow, common com: Common) {
         let f = NSRect(x: 0, y: frame.size.height - TitleBar.height, width: frame.size.width, height: TitleBar.height + 1)
         common = com
@@ -73,19 +60,10 @@ class TitleBar: NSVisualEffectView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // catch these events so they are not propagated to the underlying view
-    override func mouseDown(with event: NSEvent) { }
-
     override func mouseUp(with event: NSEvent) {
         if event.clickCount > 1 {
             let def = UserDefaults.standard
             var action = def.string(forKey: "AppleActionOnDoubleClick")
-
-            // macOS 10.10 and earlier
-            if action == nil {
-                action = def.bool(forKey: "AppleMiniaturizeOnDoubleClick") == true ?
-                    "Minimize" : "Maximize"
-            }
 
             if action == "Minimize" {
                 window?.miniaturize(self)
@@ -127,10 +105,6 @@ class TitleBar: NSVisualEffectView {
             case MAC_MAT_CONTENT_BACKGROUND: return .contentBackground
             case MAC_MAT_UNDER_WINDOW_BACKGROUND: return .underWindowBackground
             case MAC_MAT_UNDER_PAGE_BACKGROUND: return .underPageBackground
-            case MAC_MAT_DARK: return .dark
-            case MAC_MAT_LIGHT: return .light
-            case MAC_MAT_MEDIUM_LIGHT: return .mediumLight
-            case MAC_MAT_ULTRA_DARK: return .ultraDark
             default: return .titlebar
             }
         }()

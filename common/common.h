@@ -169,6 +169,7 @@ unsigned int mp_log2(uint32_t v);
 uint32_t mp_round_next_power_of_2(uint32_t v);
 int mp_lcm(int x, int y);
 int64_t mp_gcd(int64_t x, int64_t y);
+bool mp_pts_unround(double prev, double duration, double *pts);
 
 int mp_snprintf_cat(char *str, size_t size, const char *format, ...)
     MP_PRINTF_ATTRIBUTE(3, 4);

@@ -76,12 +76,14 @@ static struct offscreen_ctx *vk_offscreen_ctx_create(struct mpv_global *global,
         goto error;
 
     struct vulkan_opts *vk_opts = mp_get_config_group(ctx, global, &vulkan_conf);
-    vk->vulkan = mppl_create_vulkan(vk_opts, vk->vkinst, vk->pllog, VK_NULL_HANDLE,
-                                    ctx_opts->allow_sw);
-    if (!vk->vulkan)
+    struct mppl_vulkan_params device_params = {
+        .instance = vk->vkinst->instance,
+        .get_proc_addr = vk->vkinst->get_proc_addr,
+        .allow_software = ctx_opts->allow_sw,
+    };
+    if (!mppl_create_vulkan(vk, vk_opts, &device_params))
         goto error;
 
-    vk->gpu = vk->vulkan->gpu;
     ractx->ra = ra_create_pl(vk->gpu, ractx->log);
     if (!ractx->ra)
         goto error;
