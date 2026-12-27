@@ -588,8 +588,8 @@ struct mp_hwupload mp_hwupload_create(struct mp_filter *parent, int hw_imgfmt,
 
     int hw_input_fmt = 0, hw_output_fmt = 0;
     if (!select_format(p, sw_imgfmt, &hw_input_fmt, &hw_output_fmt)) {
-        MP_ERR(f, "Unable to find a compatible upload format for %s\n",
-               mp_imgfmt_to_name(sw_imgfmt));
+        MP_VERBOSE(f, "Unable to find a compatible upload format for %s\n",
+                   mp_imgfmt_to_name(sw_imgfmt));
         goto fail;
     }
 
@@ -627,6 +627,61 @@ struct mp_hwupload mp_hwupload_create(struct mp_filter *parent, int hw_imgfmt,
 fail:
     talloc_free(f);
     return u;
+}
+
+static bool lists_transfer(AVBufferRef *hw_frames_ctx,
+                           enum AVHWFrameTransferDirection dir, int imgfmt)
+{
+    enum AVPixelFormat *fmts;
+    if (av_hwframe_transfer_get_formats(hw_frames_ctx, dir, &fmts, 0) < 0)
+        return false;
+
+    bool found = false;
+    for (int n = 0; fmts[n] != AV_PIX_FMT_NONE; n++)
+        found |= pixfmt2imgfmt(fmts[n]) == imgfmt;
+    av_free(fmts);
+    return found;
+}
+
+static bool try_hwtransfer(struct mp_filter *f, struct mp_image *src)
+{
+    struct priv *p = f->priv;
+
+    if (!update_pool(f, src, src->params.hw_subfmt))
+        return false;
+
+    if (!is_hwmap_pair(src->imgfmt, p->hw_imgfmt) &&
+        !lists_transfer(p->hw_pool, AV_HWFRAME_TRANSFER_DIRECTION_TO,
+                        src->imgfmt) &&
+        !lists_transfer(src->hwctx, AV_HWFRAME_TRANSFER_DIRECTION_FROM,
+                        p->hw_imgfmt))
+        return false;
+
+    struct mp_image *dst = upload_image(p, src);
+    bool ok = dst;
+    talloc_free(dst);
+    return ok;
+}
+
+struct mp_filter *mp_hwtransfer_create(struct mp_filter *parent, int hw_imgfmt,
+                                       struct mp_image *src)
+{
+    if (!src->hwctx)
+        return NULL;
+
+    struct mp_hwupload u = mp_hwupload_create(parent, hw_imgfmt,
+                                              src->params.hw_subfmt, false);
+    if (!u.successful_init)
+        return NULL;
+
+    // The sw format cannot be converted between two hw formats.
+    if (u.selected_sw_imgfmt != src->params.hw_subfmt ||
+        !try_hwtransfer(u.f, src))
+    {
+        talloc_free(u.f);
+        return NULL;
+    }
+    return u.f;
 }
 
 static void hwdownload_process(struct mp_filter *f)

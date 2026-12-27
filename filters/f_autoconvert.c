@@ -173,7 +173,7 @@ static bool build_image_converter(struct mp_autoconvert *c, struct mp_log *log,
 
     // 0: hw->sw download
     // 1: swscale
-    // 2: sw->hw upload
+    // 2: sw->hw upload, or hw->hw transfer
     struct mp_filter *filters[3] = {0};
     bool need_sws = true;
     bool force_sws_params = false;
@@ -230,38 +230,41 @@ static bool build_image_converter(struct mp_autoconvert *c, struct mp_log *log,
             mp_err(log, "Failed to create HW uploader for format %s\n",
                    mp_imgfmt_to_name(src_fmt));
         }
+    } else if (!imgfmt_is_sw && dst_all_hw) {
+        for (int i = 0; i < num_fmts && !filters[2]; i++) {
+            filters[2] = mp_hwtransfer_create(conv, fmts[i], img);
+            if (filters[2]) {
+                mp_info(log, "HW-transferring from %s to %s\n",
+                        mp_imgfmt_to_name(img->imgfmt),
+                        mp_imgfmt_to_name(fmts[i]));
+            }
+        }
+        if (!filters[2]) {
+            mp_err(log, "Cannot transfer %s[%s] to a supported hw format\n",
+                   mp_imgfmt_to_name(img->imgfmt),
+                   mp_imgfmt_to_name(img->params.hw_subfmt));
+            goto fail;
+        }
     } else if (dst_all_hw && num_fmts > 0) {
         bool upload_created = false;
-        int sw_fmt = imgfmt_is_sw ? img->imgfmt : img->params.hw_subfmt;
 
         for (int i = 0; i < num_fmts; i++) {
             // We can probably use this! Very lazy and very approximate.
             struct mp_hwupload upload = mp_hwupload_create(conv, fmts[i],
-                                                           sw_fmt, false);
+                                                           img->imgfmt, false);
             if (upload.successful_init) {
                 mp_info(log, "HW-uploading to %s\n", mp_imgfmt_to_name(fmts[i]));
                 filters[2] = upload.f;
                 hwupload_fmt = upload.selected_sw_imgfmt;
                 fmts = &hwupload_fmt;
                 num_fmts = hwupload_fmt ? 1 : 0;
-                hw_to_sw = false;
-
-                // We cannot do format conversions when transferring between
-                // two hardware devices, so reject this format if that would be
-                // required.
-                if (!imgfmt_is_sw && hwupload_fmt != sw_fmt) {
-                    mp_err(log, "Format %s is not supported by %s\n",
-                           mp_imgfmt_to_name(sw_fmt),
-                           mp_imgfmt_to_name(p->imgfmts[i]));
-                    continue;
-                }
                 upload_created = true;
                 break;
             }
         }
         if (!upload_created) {
             mp_err(log, "Failed to create HW uploader for format %s\n",
-                   mp_imgfmt_to_name(sw_fmt));
+                   mp_imgfmt_to_name(img->imgfmt));
         }
     }
 

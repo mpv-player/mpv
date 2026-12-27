@@ -18,6 +18,12 @@ struct mp_hwupload {
 struct mp_hwupload mp_hwupload_create(struct mp_filter *parent, int hw_imgfmt,
                                        int sw_imgfmt, bool src_is_same_hw);
 
+// A filter which moves hw frames like src to another hw format without going
+// through system memory. Returns NULL if libavutil cannot do this, which is
+// tested with src.
+struct mp_filter *mp_hwtransfer_create(struct mp_filter *parent, int hw_imgfmt,
+                                       struct mp_image *src);
+
 // A filter which downloads sw frames from hw. Ignores sw frames.
 struct mp_hwdownload {
     struct mp_filter *f;
