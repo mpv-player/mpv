@@ -186,6 +186,8 @@ struct mppl_video {
 
 static void update_render_options(struct mppl_video *p);
 static void update_lut(struct mppl_video *p, struct user_lut *lut);
+static struct pl_color_space get_profile_csp(struct mppl_video *p, struct pl_color_space csp,
+                                             const struct pl_icc_profile *profile);
 
 struct gl_next_opts {
     struct pl_tone_map_constants tone_constants;
@@ -451,15 +453,15 @@ static void dup_stereo_parts(struct mppl_video *p, struct osd_entry *entry, int 
 static struct pl_color_space bgra_overlay_color(struct mppl_video *p,
                                                 const struct sub_bitmaps *item,
                                                 const struct sub_bitmap *b,
-                                                const struct mp_image *src,
+                                                const struct pl_color_space *video_csp,
                                                 float ref_luma)
 {
     struct pl_color_space color = pl_color_space_srgb;
 
-    if (src && (item->video_color_space || b->bgra.video_color_space)) {
+    if (video_csp && (item->video_color_space || b->bgra.video_color_space)) {
         // Muxed image subtitles and overlays tagged with video_colorspace
         // are in the video's colorspace
-        color = src->params.color;
+        color = *video_csp;
         if (pl_color_transfer_is_hdr(color.transfer)) {
             // Don't apply `image_subs_hdr_peak` for overlays.
             if (!b->bgra.video_color_space) {
@@ -506,14 +508,14 @@ static struct pl_color_space bgra_overlay_color(struct mppl_video *p,
 
 static struct pl_color_space libass_overlay_color(struct mppl_video *p,
                                                   const struct sub_bitmaps *item,
-                                                  const struct mp_image *src,
+                                                  const struct pl_color_space *video_csp,
                                                   float ref_luma)
 {
     struct pl_color_space color = pl_color_space_srgb;
 
-    if (src && item->video_color_space && !pl_color_transfer_is_hdr(src->params.color.transfer))
-        color = src->params.color;
-    if (src && pl_color_transfer_is_hdr(src->params.color.transfer) &&
+    if (video_csp && item->video_color_space && !pl_color_transfer_is_hdr(video_csp->transfer))
+        color = *video_csp;
+    if (video_csp && pl_color_transfer_is_hdr(video_csp->transfer) &&
         p->next_opts->sub_hdr_peak)
     {
         color.hdr = (struct pl_hdr_metadata) {
@@ -557,7 +559,8 @@ static void add_run_overlay(struct mppl_video *p, struct overlay_state *state,
 static void update_overlays(struct mppl_video *p, struct mp_osd_res res,
                             int flags, enum pl_overlay_coords coords,
                             struct overlay_state *state, struct pl_frame *frame,
-                            struct mp_image *src, int stereo_mode, float ref_luma)
+                            struct mp_image *src, const struct pl_frame *image,
+                            int stereo_mode, float ref_luma)
 {
     if (!p->osd) {
         frame->num_overlays = 0;
@@ -572,6 +575,15 @@ static void update_overlays(struct mppl_video *p, struct mp_osd_res res,
     struct sub_bitmap_list *subs = osd_render(p->osd, res, pts, flags, mp_draw_sub_formats);
 
     state->num_overlays = 0;
+
+    // Overlays in the color space of the video need the one it is rendered
+    // with, which is not always the one of its tags.
+    struct pl_color_space csp;
+    const struct pl_color_space *video_csp = NULL;
+    if (image) {
+        csp = get_profile_csp(p, image->color, &image->profile);
+        video_csp = &csp;
+    }
 
     for (int n = 0; n < subs->num_items; n++) {
         const struct sub_bitmaps *item = subs->items[n];
@@ -590,8 +602,8 @@ static void update_overlays(struct mppl_video *p, struct mp_osd_res res,
             if (b->dw == 0 || b->dh == 0)
                 continue;
             struct pl_color_space part_color = item->format == SUBBITMAP_BGRA
-                                    ? bgra_overlay_color(p, item, b, src, ref_luma)
-                                    : libass_overlay_color(p, item, src, ref_luma);
+                                    ? bgra_overlay_color(p, item, b, video_csp, ref_luma)
+                                    : libass_overlay_color(p, item, video_csp, ref_luma);
             // Emit pl_overlay per each distinct colorspace run
             if (start >= 0 && !pl_color_space_equal(&color, &part_color)) {
                 dup_stereo_parts(p, entry, start, res, div);
@@ -1852,7 +1864,7 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
                         ? PL_OVERLAY_COORDS_SRC_CROP : PL_OVERLAY_COORDS_DST_CROP;
                     stats_time_start(p->stats, "osd-blend-update");
                     update_overlays(p, res, OSD_DRAW_SUB_ONLY,
-                                    rel, &fp->subs, image, mpi,
+                                    rel, &fp->subs, image, mpi, image,
                                     mpi->params.stereo3d, get_ref_luma(p));
                     stats_time_end(p->stats, "osd-blend-update");
                     fp->osd_sync = p->osd_sync;
@@ -1878,10 +1890,12 @@ bool mppl_video_render_frame(struct mppl_video *p, struct vo_frame *frame,
             update_hook_opts_dynamic(p, p->hooks[i], frame->current);
     }
 
+    // The overlays of the target are rendered with the nearest frame as reference.
     stats_time_start(p->stats, "osd-update");
     update_overlays(p, p->osd_res,
                     (frame->current && opts->blend_subs) ? OSD_DRAW_OSD_ONLY : 0,
                     PL_OVERLAY_COORDS_DST_FRAME, &p->osd_state, &target, frame->current,
+                    pl_frame_mix_nearest(&mix),
                     frame->current ? frame->current->params.stereo3d : 0, get_ref_luma(p));
     stats_time_end(p->stats, "osd-update");
 
@@ -2144,13 +2158,13 @@ void mppl_video_screenshot(struct mppl_video *p, struct voctrl_screenshot *args)
         enum pl_overlay_coords rel = opts->blend_subs == BLEND_SUBS_VIDEO
             ? PL_OVERLAY_COORDS_SRC_CROP : PL_OVERLAY_COORDS_DST_CROP;
         update_overlays(p, res, osd_flags,
-                        rel, &fp->subs, &image, mpi,
+                        rel, &fp->subs, &image, mpi, &image,
                         mpi->params.stereo3d, 0);
         fp->osd_sync = 0;
     } else {
         // Disable overlays when blend_subs is disabled
         update_overlays(p, osd, osd_flags, PL_OVERLAY_COORDS_DST_FRAME,
-                        &p->osd_state, &target, mpi,
+                        &p->osd_state, &target, mpi, &image,
                         mpi->params.stereo3d, 0);
         image.num_overlays = 0;
     }
