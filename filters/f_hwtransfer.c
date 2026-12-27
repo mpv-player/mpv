@@ -2,6 +2,7 @@
 #include <libavutil/hwcontext.h>
 #include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
+#include <libavutil/version.h>
 
 #include "video/fmt-conversion.h"
 #include "video/hwdec.h"
@@ -61,6 +62,12 @@ static const struct hwmap_pairs hwmap_pairs[] = {
         .first_fmt = IMGFMT_DRMPRIME,
         .second_fmt = IMGFMT_VAAPI,
     },
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(61, 21, 102)
+    {
+        .first_fmt = IMGFMT_AMF,
+        .second_fmt = IMGFMT_D3D11,
+    },
+#endif
     {0}
 };
 
