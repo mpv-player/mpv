@@ -40,10 +40,6 @@ struct priv {
     int *fmt_upload_index;
     int *fmt_upload_num;
 
-    // List of source formats that require hwmap instead of hwupload.
-    int *map_fmts;
-    int num_map_fmts;
-
     // If the selected hwdec has a conversion filter available for converting
     // between sw formats in hardware, the getter will be set. NULL otherwise.
     struct mp_conversion_filter *(*get_conversion_filter)(int imgfmt);
@@ -67,6 +63,18 @@ static const struct hwmap_pairs hwmap_pairs[] = {
     },
     {0}
 };
+
+static bool is_hwmap_pair(int fmt1, int fmt2)
+{
+    for (int n = 0; hwmap_pairs[n].first_fmt; n++) {
+        int first = hwmap_pairs[n].first_fmt;
+        int second = hwmap_pairs[n].second_fmt;
+        if ((fmt1 == first && fmt2 == second) ||
+            (fmt1 == second && fmt2 == first))
+            return true;
+    }
+    return false;
+}
 
 /**
  * @brief Find the closest supported format when hw uploading
@@ -183,6 +191,27 @@ static bool select_format(struct priv *p, int input_fmt,
     return true;
 }
 
+static bool update_pool(struct mp_filter *f, struct mp_image *src, int sw_imgfmt)
+{
+    struct priv *p = f->priv;
+
+    if (!mp_update_av_hw_frames_pool(&p->hw_pool, p->av_device_ctx, p->hw_imgfmt,
+                                     sw_imgfmt, src->w, src->h,
+                                     src->imgfmt == IMGFMT_CUDA))
+    {
+        MP_ERR(f, "failed to create frame pool\n");
+        return false;
+    }
+    return true;
+}
+
+static struct mp_image *upload_image(struct priv *p, struct mp_image *src)
+{
+    if (is_hwmap_pair(src->imgfmt, p->hw_imgfmt))
+        return mp_av_pool_image_hw_map(p->hw_pool, src);
+    return mp_av_pool_image_hw_upload(p->hw_pool, src);
+}
+
 static void hwupload_process(struct mp_filter *f)
 {
     struct priv *p = f->priv;
@@ -241,27 +270,10 @@ static void hwupload_process(struct mp_filter *f)
                 mp_imgfmt_to_name(p->last_hw_output_fmt));
     }
 
-    if (!mp_update_av_hw_frames_pool(&p->hw_pool, p->av_device_ctx, p->hw_imgfmt,
-                                     p->last_hw_output_fmt, src->w, src->h,
-                                     src->imgfmt == IMGFMT_CUDA))
-    {
-        MP_ERR(f, "failed to create frame pool\n");
+    if (!update_pool(f, src, p->last_hw_output_fmt))
         goto error;
-    }
 
-    struct mp_image *dst;
-    bool map_images = false;
-    for (int n = 0; n < p->num_map_fmts; n++) {
-        if (src->imgfmt == p->map_fmts[n]) {
-            map_images = true;
-            break;
-        }
-    }
-
-    if (map_images)
-        dst = mp_av_pool_image_hw_map(p->hw_pool, src);
-    else
-        dst = mp_av_pool_image_hw_upload(p->hw_pool, src);
+    struct mp_image *dst = upload_image(p, src);
     if (!dst)
         goto error;
 
@@ -411,16 +423,6 @@ static bool probe_formats(struct mp_filter *f, int hw_imgfmt, bool use_conversio
     // creating temporary AVHWFramesContexts in order to retrieve the list of
     // supported formats. This should be relatively cheap as we don't create
     // any real frames (although some backends do for probing info).
-
-    for (int n = 0; hwmap_pairs[n].first_fmt; n++) {
-        if (hwmap_pairs[n].first_fmt == hw_imgfmt) {
-            MP_TARRAY_APPEND(p, p->map_fmts, p->num_map_fmts,
-                             hwmap_pairs[n].second_fmt);
-        } else if (hwmap_pairs[n].second_fmt == hw_imgfmt) {
-            MP_TARRAY_APPEND(p, p->map_fmts, p->num_map_fmts,
-                             hwmap_pairs[n].first_fmt);
-        }
-    }
 
     if (use_conversion_filter) {
         // We will not be doing a transfer, so do not probe for transfer
