@@ -971,7 +971,7 @@ bool mp_remove_track(struct MPContext *mpctx, struct track *track)
 // the demuxer is changed to be slaved to mpctx->playback_abort instead.
 int mp_add_external_file(struct MPContext *mpctx, char *filename,
                          enum stream_type filter, struct mp_cancel *cancel,
-                         enum track_flags flags)
+                         enum track_flags flags, bool guess_from_filename)
 {
     struct MPOpts *opts = mpctx->opts;
     if (!filename || mp_cancel_test(cancel))
@@ -1058,6 +1058,14 @@ int mp_add_external_file(struct MPContext *mpctx, char *filename,
                 t->title = bstrdup0(t, title);
         }
         t->external_filename = mp_normalize_user_path(t, mpctx->global, filename);
+        if (guess_from_filename) {
+            enum track_flags name_flags;
+            bstr name = bstr0(t->external_filename);
+            bstr lang = mp_guess_lang_from_filename(name, NULL, &name_flags);
+            if (!t->lang && lang.len)
+                t->lang = bstrdup0(t, lang);
+            flags |= name_flags;
+        }
         t->no_default = sh->type != filter;
         t->no_auto_select = t->no_default;
         t->hearing_impaired_track = flags & TRACK_HEARING_IMPAIRED;
@@ -1092,10 +1100,12 @@ static void open_external_files(struct MPContext *mpctx, char **files,
     void *tmp = talloc_new(NULL);
     files = mp_dup_str_array(tmp, files);
 
-    for (int n = 0; files && files[n]; n++)
+    for (int n = 0; files && files[n]; n++) {
         // when given filter is set to video, we are loading up cover art
+        enum track_flags flags = filter == STREAM_VIDEO ? TRACK_ATTACHED_PICTURE : 0;
         mp_add_external_file(mpctx, files[n], filter, mpctx->playback_abort,
-                             filter == STREAM_VIDEO ? TRACK_ATTACHED_PICTURE : 0);
+                             flags, true);
+    }
 
     talloc_free(tmp);
 }
@@ -1142,7 +1152,7 @@ void autoload_external_files(struct MPContext *mpctx, struct mp_cancel *cancel)
         enum track_flags flags = e->flags;
         // when given filter is set to video, we are loading up cover art
         flags |= e->type == STREAM_VIDEO ? TRACK_ATTACHED_PICTURE : 0;
-        int first = mp_add_external_file(mpctx, e->fname, e->type, cancel, flags);
+        int first = mp_add_external_file(mpctx, e->fname, e->type, cancel, flags, false);
         if (first < 0)
             goto skip;
 
