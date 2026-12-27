@@ -230,16 +230,20 @@ static bool build_image_converter(struct mp_autoconvert *c, struct mp_log *log,
             mp_err(log, "Failed to create HW uploader for format %s\n",
                    mp_imgfmt_to_name(src_fmt));
         }
-    } else if (!imgfmt_is_sw && dst_all_hw) {
+    } else if (!imgfmt_is_sw) {
         for (int i = 0; i < num_fmts && !filters[2]; i++) {
+            if (!IMGFMT_IS_HWACCEL(fmts[i]))
+                continue;
             filters[2] = mp_hwtransfer_create(conv, fmts[i], img);
             if (filters[2]) {
                 mp_info(log, "HW-transferring from %s to %s\n",
                         mp_imgfmt_to_name(img->imgfmt),
                         mp_imgfmt_to_name(fmts[i]));
+                hw_to_sw = false;
+                need_sws = false;
             }
         }
-        if (!filters[2]) {
+        if (!filters[2] && dst_all_hw) {
             mp_err(log, "Cannot transfer %s[%s] to a supported hw format\n",
                    mp_imgfmt_to_name(img->imgfmt),
                    mp_imgfmt_to_name(img->params.hw_subfmt));
