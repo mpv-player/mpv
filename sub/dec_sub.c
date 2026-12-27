@@ -318,17 +318,16 @@ static bool update_pkt_cache(struct dec_sub *sub, double video_pts)
     if (!pkt)
         return false;
 
-    double pts = video_pts + sub->shared_opts->sub_delay[sub->order];
     double next_pts = next_pkt ? next_pkt->pts : INT_MAX;
     double end_pts = pkt->sub_duration >= 0 ? pkt->pts + pkt->sub_duration : INT_MAX;
 
-    if (next_pts < pts || end_pts < pts) {
+    if (next_pts < video_pts || end_pts < video_pts) {
         if (sub->cached_pkt_pos + 1 < sub->num_cached_pkts) {
             TA_FREEP(&sub->cached_pkts[sub->cached_pkt_pos]);
             pkt = NULL;
             sub->cached_pkt_pos++;
         }
-        if (next_pts < pts)
+        if (next_pts < video_pts)
             return true;
     }
 
