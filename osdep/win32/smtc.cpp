@@ -327,7 +327,8 @@ static void handle_mp_event(smtc_ctx *ctx, mpv_event *event)
         update_state(ctx->smtc, ctx->mpv);
         if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
             auto &prop = *static_cast<mpv_event_property *>(event->data);
-            if (!strcmp(prop.name, "time-pos") || !strcmp(prop.name, "duration"))
+            if (!strcmp(prop.name, "time-pos") || !strcmp(prop.name, "duration") ||
+                !strcmp(prop.name, "playlist-count"))
                 return;
             if (!strcmp(prop.name, "media-controls")) {
                 mp_assert(prop.format == MPV_FORMAT_FLAG);
@@ -540,6 +541,7 @@ static MP_THREAD_VOID mpv_event_loop_fn(void *arg)
     mpv_observe_property(mpv, 0, "media-title", MPV_FORMAT_STRING);
     mpv_observe_property(mpv, 0, "metadata", MPV_FORMAT_NODE_MAP);
     mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, 0, "playlist-count", MPV_FORMAT_INT64);
     mpv_observe_property(mpv, 0, "shuffle", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, 0, "speed", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, 0, "time-pos", MPV_FORMAT_INT64);
