@@ -51,6 +51,7 @@ static const char *const vsscript_lib_names[] = {
 #else
     "libvsscript.so",
     "libvapoursynth-script.so",
+    "libvapoursynth-script.so.0",
 #endif
 };
 
