@@ -459,6 +459,11 @@ static void uninit(struct ao *ao)
 {
     struct priv *p = ao->priv;
 
+    // Must happen before disposing the audio unit: hotplug_cb may call
+    // AudioUnitGetProperty() on it concurrently, which deadlocks inside
+    // AudioComponentInstanceDispose() (e.g. when Bluetooth headphones connect).
+    unregister_hotplug_cb(ao);
+
     if (p->queue) {
         dispatch_sync(p->queue, ^{
             cancel_and_release_idle_work(p);
@@ -478,8 +483,6 @@ static void uninit(struct ao *ao)
                               &p->original_asbd);
         CHECK_CA_WARN("could not restore physical stream format");
     }
-
-    unregister_hotplug_cb(ao);
 }
 
 static OSStatus hotplug_cb(AudioObjectID id, UInt32 naddr,
