@@ -986,15 +986,15 @@ static bool setup_curl(struct priv *p)
         SETOPT(CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
     SETOPT(CURLOPT_SSL_VERIFYPEER, p->net_opts->tls_verify ? 1L : 0L);
     SETOPT(CURLOPT_SSL_VERIFYHOST, p->net_opts->tls_verify ? 2L : 0L);
-    if (p->net_opts->tls_ca_file) {
+    if (p->net_opts->tls_ca_file && p->net_opts->tls_ca_file[0]) {
         char *path = mp_get_user_path(p, p->global, p->net_opts->tls_ca_file);
         SETOPT(CURLOPT_CAINFO, path);
     }
-    if (p->net_opts->tls_cert_file) {
+    if (p->net_opts->tls_cert_file && p->net_opts->tls_cert_file[0]) {
         char *path = mp_get_user_path(p, p->global, p->net_opts->tls_cert_file);
         SETOPT(CURLOPT_SSLCERT, path);
     }
-    if (p->net_opts->tls_key_file) {
+    if (p->net_opts->tls_key_file && p->net_opts->tls_key_file[0]) {
         char *path = mp_get_user_path(p, p->global, p->net_opts->tls_key_file);
         SETOPT(CURLOPT_SSLKEY, path);
     }

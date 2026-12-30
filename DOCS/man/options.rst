@@ -5821,6 +5821,8 @@ Network
     Certificate authority database file for use with TLS. (Silently fails with
     older FFmpeg versions.)
 
+    An empty value uses the network backend's default certificate authorities.
+
 ``--tls-verify=<yes|no>``
     Verify peer certificates when using TLS (e.g. with ``https://...``)
     (default: yes*). Disabling this option allows man-in-the-middle attacks
@@ -5834,10 +5836,11 @@ Network
 
 ``--tls-cert-file``
     A file containing a certificate to use in the handshake with the
-    peer.
+    peer. An empty value clears the configured certificate file.
 
 ``--tls-key-file``
-    A file containing the private key for the certificate.
+    A file containing the private key for the certificate. An empty value
+    clears the configured key file.
 
 ``--referrer=<string>``
     Specify a referrer path or URL for HTTP requests.
