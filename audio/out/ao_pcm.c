@@ -112,7 +112,7 @@ static int init(struct ao *ao)
     struct priv *priv = ao->priv;
 
     char *outputfilename = mp_get_user_path(priv, ao->global, priv->outputfilename);
-    if (!outputfilename) {
+    if (!outputfilename || !outputfilename[0]) {
         outputfilename = talloc_strdup(priv, priv->waveheader ? "audiodump.wav"
                                                               : "audiodump.pcm");
     }
