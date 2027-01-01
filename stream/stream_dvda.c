@@ -186,11 +186,10 @@ const struct m_sub_options dvda_conf = {
     },
 };
 
-// Compatibility with current libdvdread release (7.1.1). Drop this once
-// 7.1.2+ is released and we can require it. There were many internal libdvdread
-// fixes, the current release support is working, but limited. When ASV_MAX_NR
-// is defined, we are at newer than 7.1.1 (master).
-#if DVDREAD_VERSION > DVDREAD_VERSION_CODE(7, 1, 1) || defined(ASV_MAX_NR)
+// Compatibility with libdvdread 7.1.x. Drop this once 8.0.0 is released and we
+// can require it. There were many internal libdvdread fixes, the 7.1.x support
+// is working, but limited.
+#if DVDREAD_VERSION >= DVDREAD_VERSION_CODE(8, 0, 0)
 #define ASVS_ASV_EA(m)          ((m)->asv_ea)
 #define ASVU_FIRST_ABS_ASVN(gi) ((gi)->first_abs_asvn)
 #define ASVU_ASV_NS(gi)         ((gi)->asv_ns)
