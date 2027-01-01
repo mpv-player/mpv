@@ -94,6 +94,18 @@ foreach name, cmd: samples
          depends: target, env: env, suite: 'libmpv')
 endforeach
 
+target = custom_target('sub_redecode.mkv',
+    output: 'sub_redecode.mkv',
+    depends: video,
+    command: [ffmpeg, '-v', 'error', '-y', '-i', video, '-i',
+              join_paths(source_root, 'test', 'samples', 'sub_redecode.ass'),
+              '-c', 'copy', '@OUTPUT@'],
+)
+exe = executable('libmpv-test-sub-redecode', '../libmpv_test_sub_redecode.c',
+                 include_directories: incdir, dependencies: libmpv_dep)
+test('libmpv-test-sub-redecode', exe, args: target.full_path(),
+     depends: target, suite: 'libmpv')
+
 
 sdh_default = join_paths(source_root, 'test', 'samples', 'sdh_default.srt')
 sdh_mixed = join_paths(source_root, 'test', 'samples', 'sdh_mixed.srt')
