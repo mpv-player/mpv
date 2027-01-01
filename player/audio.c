@@ -788,6 +788,13 @@ void reload_audio_output(struct MPContext *mpctx)
     if (!mpctx->ao)
         return;
 
+    // Recreating the AO drops its buffered audio, which reinit_audio_filters()
+    // does not account for. While paused, nothing resyncs it, so every reload
+    // (e.g. a device change) pushes the audio start further ahead of video:
+    // silence after unpausing. During playback, keep the original behavior.
+    bool refresh = mpctx->ao_chain && mpctx->audio_status != STATUS_EOF &&
+                   get_internal_paused(mpctx);
+
     ao_reset(mpctx->ao);
     uninit_audio_out(mpctx);
     reinit_audio_filters(mpctx); // mostly to issue refresh seek
@@ -798,6 +805,9 @@ void reload_audio_output(struct MPContext *mpctx)
         reset_audio_state(mpctx);
         mp_output_chain_reset_harder(ao_c->filter);
     }
+
+    if (refresh)
+        issue_refresh_seek(mpctx, MPSEEK_EXACT);
 
     // Whether we can use spdif might have changed. If we failed to use spdif
     // in the previous initialization, try it with spdif again (we'll fallback
