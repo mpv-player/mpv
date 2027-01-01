@@ -9,7 +9,9 @@ Track Selection
     Equivalent ISO 639-1 two-letter and ISO 639-2 three-letter codes are treated
     the same. The first tag in the list that matches track's language in the file
     will be used. A track that matches more subtags will be preferred over one
-    that matches fewer. See also ``--aid``.
+    that matches fewer. The special value ``orig`` matches tracks flagged as
+    being in the original language of the content, and can be placed anywhere
+    in the list to set its priority. See also ``--aid``.
 
     On a disc the list is also handed to the disc's own selection logic. A DVD
     register holds a single two-letter ISO 639-1 code, so only the first
@@ -29,6 +31,8 @@ Track Selection
           on a DVD and falls back on English if Hungarian is not available.
         - ``mpv --alang=jpn example.mkv`` plays a Matroska file with Japanese
           audio.
+        - ``mpv --alang=orig,en example.mkv`` plays the track flagged as the
+          original language if there is one, and otherwise English.
 
 ``--slang=<languagecode[,languagecode,...]>``
     Analogous to ``--alang``, for subtitle tracks.
