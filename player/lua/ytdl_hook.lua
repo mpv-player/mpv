@@ -388,7 +388,11 @@ local function edl_track_joined(fragments, protocol, is_live, base)
         -- assume MP4 DASH initialization segment
         if not fragments[1].duration and #fragments > 1 then
             msg.debug("Using init segment")
-            args = args .. ",init=" .. edl_escape(join_url(base, fragments[1]))
+            local init_url = join_url(base, fragments[1])
+            if not url_is_safe(init_url) then
+                return nil
+            end
+            args = args .. ",init=" .. edl_escape(init_url)
             offset = 2
         end
 
