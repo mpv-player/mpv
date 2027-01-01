@@ -112,6 +112,10 @@ struct vo_w32_state {
     bool destroyed;
 
     bool focused;
+    // Whether the next WM_LBUTTONDOWN is the click that activates the window
+    bool activating_click;
+    // Whether the click that activated the window is held down
+    bool activating_click_held;
 
     // whether the window position and size were initialized
     bool window_bounds_initialized;
@@ -545,10 +549,19 @@ static bool should_ignore_mouse_event(const struct vo_w32_state *w32)
 
 static void handle_mouse_down(struct vo_w32_state *w32, int btn, int x, int y)
 {
+    bool activating_click = w32->activating_click && btn == MP_MBTN_LEFT;
+    if (btn == MP_MBTN_LEFT)
+        w32->activating_click = false;
     if (should_ignore_mouse_event(w32))
         return;
+    if (btn == MP_MBTN_LEFT)
+        w32->activating_click_held = activating_click;
     btn |= mod_state(w32);
-    mp_input_put_key(w32->input_ctx, btn | MP_KEY_STATE_DOWN);
+    if (activating_click) {
+        mp_input_put_activating_click(w32->input_ctx, btn | MP_KEY_STATE_DOWN);
+    } else {
+        mp_input_put_key(w32->input_ctx, btn | MP_KEY_STATE_DOWN);
+    }
     SetCapture(w32->window);
 }
 
@@ -556,8 +569,15 @@ static void handle_mouse_up(struct vo_w32_state *w32, int btn)
 {
     if (should_ignore_mouse_event(w32))
         return;
+    bool activating_click = w32->activating_click_held && btn == MP_MBTN_LEFT;
+    if (btn == MP_MBTN_LEFT)
+        w32->activating_click_held = false;
     btn |= mod_state(w32);
-    mp_input_put_key(w32->input_ctx, btn | MP_KEY_STATE_UP);
+    if (activating_click) {
+        mp_input_put_activating_click(w32->input_ctx, btn | MP_KEY_STATE_UP);
+    } else {
+        mp_input_put_key(w32->input_ctx, btn | MP_KEY_STATE_UP);
+    }
     ReleaseCapture();
 }
 
@@ -1670,6 +1690,16 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
         }
         w32->mouse_screen_pos = screen_pos;
         break;
+    }
+    case WM_MOUSEACTIVATE: {
+        // Sent when clicking an inactive window. Let DefWindowProc activate
+        // it (it asks the parent window first when embedded), but remember
+        // that the following click shouldn't run its binding.
+        LRESULT res = DefWindowProcW(hWnd, message, wParam, lParam);
+        w32->activating_click = res == MA_ACTIVATE &&
+                                LOWORD(lParam) == HTCLIENT &&
+                                HIWORD(lParam) == WM_LBUTTONDOWN;
+        return res;
     }
     case WM_LBUTTONDOWN:
         handle_mouse_down(w32, MP_MBTN_LEFT, GET_X_LPARAM(lParam),

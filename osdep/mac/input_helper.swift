@@ -90,13 +90,18 @@ class InputHelper: NSObject {
     private func putKey(
         _ key: Int32,
         modifiers: NSEvent.ModifierFlags = .init(rawValue: 0),
-        type: NSEvent.EventType = .applicationDefined
+        type: NSEvent.EventType = .applicationDefined,
+        activating: Bool = false
     ) {
         if key < 1 { return }
 
         guard let input = input else { return }
         let code = key | mapModifier(modifiers) | mapType(type)
-        mp_input_put_key(input, code)
+        if activating {
+            mp_input_put_activating_click(input, code)
+        } else {
+            mp_input_put_key(input, code)
+        }
 
         if type == .keyUp {
             mp_input_put_key(input, MP_INPUT_RELEASE_ALL)
@@ -129,12 +134,16 @@ class InputHelper: NSObject {
         }
     }
 
-    func processMouse(event: NSEvent) {
+    // activating: whether the event is the press or release of the click that
+    // activated the window
+    func processMouse(event: NSEvent, activating: Bool = false) {
         if !mouseEnabled() { return }
         lock.withLock {
-            putKey(map(button: event.buttonNumber), modifiers: event.modifierFlags, type: event.type)
+            putKey(map(button: event.buttonNumber), modifiers: event.modifierFlags, type: event.type,
+                   activating: activating)
             if event.clickCount > 1 {
-                putKey(map(button: event.buttonNumber), modifiers: event.modifierFlags, type: .keyUp)
+                putKey(map(button: event.buttonNumber), modifiers: event.modifierFlags, type: .keyUp,
+                       activating: activating)
             }
         }
     }

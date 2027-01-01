@@ -24,6 +24,10 @@ class View: NSView, CALayerDelegate {
     var tracker: NSTrackingArea?
     var hasMouseDown: Bool = false
     var lastMouseDownEvent: NSEvent?
+    // eventNumber of the left click that activates the window
+    var activatingClickNumber: Int?
+    // whether the left click that activated the window is held down
+    var activatingClickHeld: Bool = false
 
     override var isFlipped: Bool { return true }
     override var acceptsFirstResponder: Bool { return true }
@@ -95,7 +99,12 @@ class View: NSView, CALayerDelegate {
         return true
     }
 
+    // Only called for clicks that activate the window. Accept them, so that the
+    // window can be dragged right away, but don't run the click's binding.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        if let event = event, event.type == .leftMouseDown {
+            activatingClickNumber = event.eventNumber
+        }
         return true
     }
 
@@ -133,14 +142,17 @@ class View: NSView, CALayerDelegate {
 
     override func mouseDown(with event: NSEvent) {
         hasMouseDown = event.clickCount <= 1
-        input?.processMouse(event: event)
+        activatingClickHeld = event.eventNumber == activatingClickNumber
+        activatingClickNumber = nil
+        input?.processMouse(event: event, activating: activatingClickHeld)
         lastMouseDownEvent = event
     }
 
     override func mouseUp(with event: NSEvent) {
         hasMouseDown = false
         common.window?.isMoving = false
-        input?.processMouse(event: event)
+        input?.processMouse(event: event, activating: activatingClickHeld)
+        activatingClickHeld = false
     }
 
     override func rightMouseDown(with event: NSEvent) {

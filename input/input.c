@@ -127,6 +127,8 @@ struct input_ctx {
     // VO dragging state
     bool dragging_button_down;
     int mouse_drag_x, mouse_drag_y;
+    // Whether the last mouse button press activated the window
+    bool last_click_activating;
     // Raw mouse position before transform
     int mouse_raw_x, mouse_raw_y;
 
@@ -210,6 +212,7 @@ struct input_opts {
     bool default_bindings;
     bool builtin_bindings;
     bool builtin_dragging;
+    bool ignore_activating_click;
     bool enable_mouse_movements;
     bool vo_key_input;
     bool test;
@@ -241,6 +244,7 @@ const struct m_sub_options input_config = {
         {"input-touch-emulate-mouse", OPT_BOOL(touch_emulate_mouse)},
         {"input-tablet-emulate-mouse", OPT_BOOL(tablet_emulate_mouse)},
         {"input-dragging-deadzone", OPT_INT(dragging_deadzone)},
+        {"input-ignore-activating-click", OPT_BOOL(ignore_activating_click)},
 #if HAVE_SDL2_GAMEPAD
         {"input-gamepad", OPT_BOOL(use_gamepad)},
 #endif
@@ -260,6 +264,7 @@ const struct m_sub_options input_config = {
         .default_bindings = true,
         .builtin_bindings = true,
         .builtin_dragging = true,
+        .ignore_activating_click = true,
         .vo_key_input = true,
         .allow_win_drag = true,
         .preprocess_wheel = true,
@@ -771,7 +776,7 @@ static bool process_wheel(struct input_ctx *ictx, int code, double *scale,
 }
 
 static void feed_key(struct input_ctx *ictx, int code, double scale,
-                              bool force_mouse)
+                     bool force_mouse, bool activating)
 {
     struct input_opts *opts = ictx->opts;
 
@@ -809,13 +814,23 @@ static void feed_key(struct input_ctx *ictx, int code, double scale,
     int units = 1;
     if (MP_KEY_IS_WHEEL(unmod) && opts->preprocess_wheel && !process_wheel(ictx, unmod, &scale, &units))
         return;
-    interpret_key(ictx, code, scale, units);
+    activating = activating && opts->ignore_activating_click;
+    if (!activating) {
+        interpret_key(ictx, code, scale, units);
+    } else if (code & MP_KEY_STATE_DOWN) {
+        MP_TRACE(ictx, "ignoring the binding of the click that activated the window\n");
+    }
     if (code & MP_KEY_STATE_DOWN) {
         code &= ~MP_KEY_STATE_DOWN;
-        if (ictx->last_doubleclick_key_down == code &&
+        bool doubleclick = ictx->last_doubleclick_key_down == code &&
             now - ictx->last_doubleclick_time < opts->doubleclick_time / 1000.0 &&
-            code >= MP_MBTN_LEFT && code <= MP_MBTN_RIGHT)
-        {
+            code >= MP_MBTN_LEFT && code <= MP_MBTN_RIGHT;
+        // Don't run the binding of the second click of a double click on an
+        // inactive window either, so that e.g. pause isn't toggled only once.
+        if (doubleclick && ictx->last_click_activating && ictx->last_key_down == code)
+            release_down_cmd(ictx, true);
+        ictx->last_click_activating = activating;
+        if (doubleclick) {
             now = 0;
             interpret_key(ictx, code - MP_MBTN_BASE + MP_MBTN_DBL_BASE,
                           1, 1);
@@ -842,10 +857,17 @@ static void feed_key(struct input_ctx *ictx, int code, double scale,
     }
 }
 
+void mp_input_put_activating_click(struct input_ctx *ictx, int code)
+{
+    input_lock(ictx);
+    feed_key(ictx, code, 1, false, true);
+    input_unlock(ictx);
+}
+
 void mp_input_put_key(struct input_ctx *ictx, int code)
 {
     input_lock(ictx);
-    feed_key(ictx, code, 1, false);
+    feed_key(ictx, code, 1, false, false);
     input_unlock(ictx);
 }
 
@@ -854,7 +876,7 @@ void mp_input_put_key_artificial(struct input_ctx *ictx, int code, double value)
     if (value == 0.0)
         return;
     input_lock(ictx);
-    feed_key(ictx, code, value, true);
+    feed_key(ictx, code, value, true, false);
     input_unlock(ictx);
 }
 
@@ -867,7 +889,7 @@ void mp_input_put_key_utf8(struct input_ctx *ictx, int mods, struct bstr t)
         int code = bstr_decode_utf8(t, &t);
         if (code < 0)
             break;
-        feed_key(ictx, code | mods, 1, false);
+        feed_key(ictx, code | mods, 1, false, false);
     }
     input_unlock(ictx);
 }
@@ -877,7 +899,7 @@ void mp_input_put_wheel(struct input_ctx *ictx, int direction, double value)
     if (value == 0.0)
         return;
     input_lock(ictx);
-    feed_key(ictx, direction, value, false);
+    feed_key(ictx, direction, value, false, false);
     input_unlock(ictx);
 }
 
@@ -1041,7 +1063,7 @@ void mp_input_add_touch_point(struct input_ctx *ictx, int id, int x, int y)
         // Emulate MBTN_LEFT down if this is the only touch point
         if (ictx->opts->touch_emulate_mouse && ictx->num_touch_points == 1) {
             set_mouse_pos(ictx, x, y, false);
-            feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_DOWN, 1, false);
+            feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_DOWN, 1, false, false);
         }
         notify_event_update(ictx);
     }
@@ -1069,7 +1091,7 @@ void mp_input_remove_touch_point(struct input_ctx *ictx, int id)
         MP_TARRAY_REMOVE_AT(ictx->touch_points, ictx->num_touch_points, idx);
         // Emulate MBTN_LEFT up if there are no touch points left
         if (ictx->opts->touch_emulate_mouse && ictx->num_touch_points == 0)
-            feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_UP, 1, false);
+            feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_UP, 1, false, false);
         notify_event_update(ictx);
     }
     input_unlock(ictx);
@@ -1120,7 +1142,7 @@ void mp_input_tablet_tool_down(struct input_ctx *ictx)
     input_lock(ictx);
     ictx->tablet_tool_down = true;
     if (ictx->opts->tablet_emulate_mouse && ictx->tablet_tool_in_proximity)
-        feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_DOWN, 1, false);
+        feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_DOWN, 1, false, false);
 
     notify_tablet_update(ictx);
     input_unlock(ictx);
@@ -1133,7 +1155,7 @@ void mp_input_tablet_tool_up(struct input_ctx *ictx)
     input_lock(ictx);
     ictx->tablet_tool_down = false;
     if (ictx->opts->tablet_emulate_mouse && ictx->tablet_tool_in_proximity)
-        feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_UP, 1, false);
+        feed_key(ictx, MP_MBTN_LEFT | MP_KEY_STATE_UP, 1, false, false);
 
     notify_tablet_update(ictx);
     input_unlock(ictx);
@@ -1170,7 +1192,7 @@ void mp_input_tablet_tool_button(struct input_ctx *ictx, int button, int state)
     }
 
     if (ictx->opts->tablet_emulate_mouse && ictx->tablet_tool_in_proximity && button)
-        feed_key(ictx, button | state, 1, false);
+        feed_key(ictx, button | state, 1, false, false);
 
     notify_tablet_update(ictx);
     input_unlock(ictx);
