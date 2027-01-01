@@ -433,9 +433,18 @@ static void handle_new_frame(struct MPContext *mpctx)
             frame_time = mpctx->next_pts_unrounded - mpctx->video_pts_unrounded;
         }
     }
-    mpctx->time_frame += frame_time / mpctx->video_speed;
-    if (mpctx->ao_chain)
+    if (mpctx->ao_chain && mpctx->audio_status == STATUS_PLAYING &&
+        mpctx->ao && !ao_untimed(mpctx->ao) && !mpctx->display_sync_active)
+    {
+        double prev_wall = audio_media_to_wall(mpctx, mpctx->delay);
         mpctx->delay -= frame_time;
+        double new_wall = audio_media_to_wall(mpctx, mpctx->delay);
+        mpctx->time_frame += prev_wall - new_wall;
+    } else {
+        mpctx->time_frame += frame_time / mpctx->video_speed;
+        if (mpctx->ao_chain)
+            mpctx->delay -= frame_time;
+    }
     if (mpctx->video_status >= STATUS_PLAYING)
         adjust_sync(mpctx, mpctx->next_pts_unrounded, frame_time);
     MP_TRACE(mpctx, "frametime=%5.3f\n", frame_time);
@@ -663,9 +672,9 @@ static void update_avsync_before_frame(struct MPContext *mpctx)
         // don't touch the timing
     } else if (mpctx->audio_status == STATUS_PLAYING && !ao_untimed(mpctx->ao)) {
         double buffered_audio = ao_get_delay(mpctx->ao);
+        double delay_wall = audio_media_to_wall(mpctx, mpctx->delay);
 
-        double predicted = mpctx->delay / mpctx->video_speed +
-                           mpctx->time_frame;
+        double predicted = delay_wall + mpctx->time_frame;
         double difference = buffered_audio - predicted;
         MP_STATS(mpctx, "value %f audio-diff", difference);
 
@@ -680,7 +689,7 @@ static void update_avsync_before_frame(struct MPContext *mpctx)
             buffered_audio = predicted + difference / opts->autosync;
         }
 
-        mpctx->time_frame = buffered_audio - mpctx->delay / mpctx->video_speed;
+        mpctx->time_frame = buffered_audio - delay_wall;
     } else {
         /* If we're more than 200 ms behind the right playback
          * position, don't try to speed up display of following
@@ -696,7 +705,9 @@ static void update_avsync_before_frame(struct MPContext *mpctx)
 }
 
 // Update the A/V sync difference when a new video frame is being shown.
-static void update_av_diff(struct MPContext *mpctx, double offset)
+// wall_offset is how many wall-clock seconds in the future the frame will be
+// shown.
+static void update_av_diff(struct MPContext *mpctx, double wall_offset)
 {
     struct MPOpts *opts = mpctx->opts;
 
@@ -709,10 +720,10 @@ static void update_av_diff(struct MPContext *mpctx, double offset)
     if (mpctx->vo_chain && mpctx->vo_chain->is_sparse)
         return;
 
-    double a_pos = playing_audio_pts(mpctx);
+    double a_pos = playing_audio_pts_at(mpctx, wall_offset);
     if (a_pos != MP_NOPTS_VALUE && mpctx->video_pts != MP_NOPTS_VALUE) {
         mpctx->last_av_difference = a_pos - mpctx->video_pts_unrounded
-                                  + opts->audio_delay + offset;
+                                  + opts->audio_delay;
     }
 
     if (fabs(mpctx->last_av_difference) > 0.5 && !mpctx->drop_message_shown) {
@@ -751,7 +762,7 @@ static double calc_best_speed(double vsync, double frame,
     return -1;
 }
 
-static double find_best_speed(struct MPContext *mpctx, double vsync)
+static double find_best_speed(struct MPContext *mpctx, double vsync, double speed)
 {
     double total = 0;
     int num = 0;
@@ -759,7 +770,7 @@ static double find_best_speed(struct MPContext *mpctx, double vsync)
         double dur = mpctx->past_frames[n].approx_duration;
         if (dur <= 0)
             continue;
-        double best = calc_best_speed(vsync, dur / mpctx->opts->playback_speed,
+        double best = calc_best_speed(vsync, dur / speed,
                                  mpctx->opts->sync_max_video_change / 100,
                                  mpctx->opts->sync_max_factor);
         if (best <= 0)
@@ -869,9 +880,23 @@ static void handle_display_sync_frame(struct MPContext *mpctx,
         mpctx->video_status < STATUS_PLAYING)
         return;
 
-    if (opts->playback_speed != mpctx->display_sync_speed) {
+    // Estimate the video position, so we can query both the audio speed and
+    // A/V difference at the time this frame will actually be displayed.
+    double time_left = sync_start ? MPMAX(mpctx->time_frame, 0) : vo_get_delay(vo);
+
+    double eff_speed = opts->playback_speed;
+    if (mpctx->ao_chain && mpctx->audio_status == STATUS_PLAYING &&
+        mpctx->ao && !ao_untimed(mpctx->ao))
+    {
+        double a_speed = audio_playing_base_speed_at(mpctx,
+            isnan(time_left) ? 0.0 : time_left);
+        if (a_speed > 0)
+            eff_speed = a_speed;
+    }
+
+    if (eff_speed != mpctx->display_sync_speed) {
         mpctx->display_sync_error = 0.0;
-        mpctx->display_sync_speed = opts->playback_speed;
+        mpctx->display_sync_speed = eff_speed;
     }
 
     bool resample = mode == VS_DISP_RESAMPLE || mode == VS_DISP_RESAMPLE_VDROP ||
@@ -889,13 +914,13 @@ static void handle_display_sync_frame(struct MPContext *mpctx,
         return;
 
     double approx_duration = MPMAX(0, mpctx->past_frames[0].approx_duration);
-    double adjusted_duration = approx_duration / opts->playback_speed;
+    double adjusted_duration = approx_duration / eff_speed;
     if (adjusted_duration > 0.5)
         return;
 
     mpctx->speed_factor_v = 1.0;
     if (mode != VS_DISP_VDROP)
-        mpctx->speed_factor_v = find_best_speed(mpctx, vsync);
+        mpctx->speed_factor_v = find_best_speed(mpctx, vsync, eff_speed);
 
     // Determine for how many vsyncs a frame should be displayed. This can be
     // e.g. 2 for 30hz on a 60hz display. It can also be 0 if the video
@@ -915,11 +940,6 @@ static void handle_display_sync_frame(struct MPContext *mpctx,
     double av_diff = mpctx->last_av_difference;
     MP_STATS(mpctx, "value %f avdiff", av_diff);
 
-    // Estimate the video position, so we can calculate a good A/V difference
-    // value below. This is used to estimate A/V drift. The first display
-    // synced frame is shown at its target time, time_frame from now.
-    double time_left = sync_start ? MPMAX(mpctx->time_frame, 0) : vo_get_delay(vo);
-
     // Intended number of additional display frames to drop (<0) or repeat (>0)
     int drop_repeat = 0;
 
@@ -927,7 +947,7 @@ static void handle_display_sync_frame(struct MPContext *mpctx,
     // Tolerate some desync to avoid frame dropping due to jitter. Without
     // display timing the difference is stale, and only a shown frame brings
     // the timing back.
-    av_diff /= opts->playback_speed;
+    av_diff /= eff_speed;
     if (drop && !isnan(time_left) && fabs(av_diff) >= 0.020 &&
         fabs(av_diff) / vsync >= 1)
         drop_repeat = -av_diff / vsync; // round towards 0
@@ -958,7 +978,7 @@ static void handle_display_sync_frame(struct MPContext *mpctx,
     // Without display timing it is unknown when the frame will be displayed,
     // keep the last A/V difference.
     if (!isnan(time_left))
-        update_av_diff(mpctx, time_left * opts->playback_speed);
+        update_av_diff(mpctx, time_left);
 
     mpctx->past_frames[0].num_vsyncs = num_vsyncs;
 
@@ -1015,8 +1035,7 @@ static void schedule_frame(struct MPContext *mpctx, struct vo_frame *frame)
             update_playback_speed(mpctx);
         }
 
-        update_av_diff(mpctx, mpctx->time_frame > 0 ?
-            mpctx->time_frame * mpctx->video_speed : 0);
+        update_av_diff(mpctx, mpctx->time_frame > 0 ? mpctx->time_frame : 0);
     }
 }
 
@@ -1324,7 +1343,12 @@ void write_video(struct MPContext *mpctx)
     if (opts->untimed || (vo->driver->caps & VO_CAP_UNTIMED))
         diff = -1; // disable frame dropping and aspects of frame timing
     if (diff >= 0) {
-        diff /= mpctx->video_speed;
+        double speed = (mpctx->ao_chain && mpctx->audio_status == STATUS_PLAYING &&
+                        mpctx->ao && !ao_untimed(mpctx->ao) &&
+                        !mpctx->display_sync_active)
+                       ? audio_speed_at_media(mpctx, mpctx->delay)
+                       : mpctx->video_speed;
+        diff /= speed;
         frame->duration = MP_TIME_S_TO_NS(MPCLAMP(diff, 0, 10));
     }
 

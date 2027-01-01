@@ -20,6 +20,7 @@
 #include <math.h>
 #include <errno.h>
 #include <assert.h>
+#include <stdatomic.h>
 
 #include "ao.h"
 #include "internal.h"
@@ -67,6 +68,9 @@ struct buffer_state {
                                 // This field is only set in ao_set_paused(),
                                 // and is considered as a temporary solution;
                                 // DO NOT USE IT IN OTHER PLACES.
+    uint64_t total_consumed;    // samples consumed by read_buffer()
+    uint64_t reset_gen;         // incremented on ao_reset()
+    _Atomic int pull_period_samples; // max callback size observed on pull AOs
 
     // "Push" AOs only (AOs with driver->write).
     bool recover_pause;         // non-hw_paused: needs to recover delay
@@ -149,6 +153,7 @@ static int read_buffer(struct ao *ao, void **data, int samples, bool *eof,
                    fdata[n], copy * ao->sstride);
         }
         mp_aframe_skip_samples(p->pending, copy);
+        p->total_consumed += copy;
         pos += copy;
         *eof = false;
     }
@@ -180,6 +185,15 @@ static int ao_read_data_locked(struct ao *ao, void **data, int samples,
 {
     struct buffer_state *p = ao->buffer_state;
     mp_assert(!ao->driver->write);
+
+    int prev_period = atomic_load_explicit(&p->pull_period_samples,
+                                           memory_order_relaxed);
+    if (samples > prev_period) {
+        int capped = ao->buffer > 0 ? MPMIN(samples, ao->buffer) : samples;
+        if (capped > prev_period)
+            atomic_store_explicit(&p->pull_period_samples, capped,
+                                  memory_order_relaxed);
+    }
 
     int pos = read_buffer(ao, data, samples, eof, pad_silence);
 
@@ -317,6 +331,194 @@ double ao_get_delay(struct ao *ao)
     return driver_delay + pending / (double)ao->samplerate;
 }
 
+static struct mp_aframe *alloc_ao_aframe(struct ao *ao, int samples)
+{
+    struct mp_aframe *af = mp_aframe_create();
+    if (!mp_aframe_set_format(af, ao->format) ||
+        !mp_aframe_set_chmap(af, &ao->channels) ||
+        !mp_aframe_set_rate(af, ao->samplerate) ||
+        !mp_aframe_alloc_data(af, samples))
+    {
+        talloc_free(af);
+        return NULL;
+    }
+    return af;
+}
+
+void ao_get_queue_cursor(struct ao *ao, int64_t *out_queued,
+                         uint64_t *out_consumed, uint64_t *out_reset_gen)
+{
+    struct buffer_state *p = ao->buffer_state;
+    mp_mutex_lock(&p->lock);
+    int64_t avail = mp_async_queue_get_samples(p->queue);
+    if (p->pending)
+        avail += mp_aframe_get_size(p->pending);
+    if (out_queued)
+        *out_queued = avail;
+    if (out_consumed)
+        *out_consumed = p->total_consumed;
+    if (out_reset_gen)
+        *out_reset_gen = p->reset_gen;
+    mp_mutex_unlock(&p->lock);
+}
+
+// Trim mpv's software audio queue without resetting the audio driver.
+// Leaves `keep_samples` at the front of p->pending so pull/push AOs never
+// underrun while the core refills the queue at the new speed.
+bool ao_trim_queue(struct ao *ao, int keep_samples, int fade_samples,
+                   int64_t *out_discarded_samples, double *out_splice_pts,
+                   struct mp_aframe **out_fade_frame)
+{
+    struct buffer_state *p = ao->buffer_state;
+
+    *out_discarded_samples = 0;
+    *out_splice_pts = MP_NOPTS_VALUE;
+    *out_fade_frame = NULL;
+
+    if (ao->untimed || ao->driver->write_frames || !af_fmt_is_pcm(ao->format))
+        return false;
+
+    if (keep_samples < 0)
+        keep_samples = 0;
+    if (fade_samples < 0)
+        fade_samples = 0;
+
+    if (!ao->driver->write) {
+        int period = atomic_load_explicit(&p->pull_period_samples,
+                                          memory_order_relaxed);
+        // Pull AOs invoke ao_read_data() from a real-time callback thread and
+        // immediately signal underrun if fewer than `period` samples are ready.
+        // Guarantee >= 45ms of wall-clock refill headroom even if a callback
+        // fires right after unlock (and >= 1 full period for large-chunk pull
+        // AOs like Android AudioTrack).
+        int min_headroom = (int)lrint(ao->samplerate * 0.045);
+        int pull_keep = period > 0
+            ? (period >= min_headroom ? period : period + min_headroom)
+            : min_headroom;
+        keep_samples = MPMAX(keep_samples, pull_keep);
+    }
+
+    int min_trim = MPMAX(ao->samplerate / 100, 1);
+    if (ao->buffer > 0 && (int64_t)keep_samples + fade_samples + min_trim > ao->buffer)
+        return false;
+
+    // Pre-allocate outside p->lock so real-time pull callbacks never wait on alloc.
+    struct mp_aframe *kept = keep_samples > 0 ? alloc_ao_aframe(ao, keep_samples) : NULL;
+    struct mp_aframe *fade = fade_samples > 0 ? alloc_ao_aframe(ao, fade_samples) : NULL;
+    if ((keep_samples > 0 && !kept) || (fade_samples > 0 && !fade)) {
+        talloc_free(kept);
+        talloc_free(fade);
+        return false;
+    }
+
+    struct mp_aframe *to_free[32];
+    int num_to_free = 0;
+
+    mp_mutex_lock(&p->lock);
+
+    if (!p->playing || p->paused) {
+        mp_mutex_unlock(&p->lock);
+        talloc_free(kept);
+        talloc_free(fade);
+        return false;
+    }
+
+    int64_t avail = mp_async_queue_get_samples(p->queue);
+    if (p->pending)
+        avail += mp_aframe_get_size(p->pending);
+
+    // Only trim if there is meaningful audio behind keep_samples + fade_samples.
+    if (avail < (int64_t)keep_samples + fade_samples + min_trim) {
+        mp_mutex_unlock(&p->lock);
+        talloc_free(kept);
+        talloc_free(fade);
+        return false;
+    }
+
+    int kept_pos = 0;
+    int fade_pos = 0;
+    int64_t discarded = 0;
+    double splice_pts = MP_NOPTS_VALUE;
+    bool kept_meta_set = false;
+
+    for (bool first = true; ; first = false) {
+        struct mp_aframe *cur = NULL;
+        if (first) {
+            cur = p->pending;
+            p->pending = NULL;
+            if (!cur)
+                continue;
+        } else {
+            struct mp_frame frame = mp_pin_out_read(p->input->pins[0]);
+            if (!frame.type)
+                break;
+            if (frame.type != MP_FRAME_AUDIO) {
+                mp_frame_unref(&frame);
+                continue;
+            }
+            cur = frame.data;
+        }
+
+        if (kept && kept_pos < keep_samples && mp_aframe_get_size(cur) > 0) {
+            if (!kept_meta_set) {
+                mp_aframe_set_pts(kept, mp_aframe_get_pts(cur));
+                mp_aframe_set_speed(kept, mp_aframe_get_speed(cur));
+                kept_meta_set = true;
+            }
+            int n = MPMIN(mp_aframe_get_size(cur), keep_samples - kept_pos);
+            mp_aframe_copy_samples(kept, kept_pos, cur, 0, n);
+            mp_aframe_skip_samples(cur, n);
+            kept_pos += n;
+        }
+
+        if (kept_pos == keep_samples && mp_aframe_get_size(cur) > 0) {
+            if (splice_pts == MP_NOPTS_VALUE)
+                splice_pts = mp_aframe_get_pts(cur);
+            discarded += mp_aframe_get_size(cur);
+            if (fade && fade_pos < fade_samples) {
+                int n = MPMIN(mp_aframe_get_size(cur), fade_samples - fade_pos);
+                mp_aframe_copy_samples(fade, fade_pos, cur, 0, n);
+                fade_pos += n;
+            }
+        }
+
+        if (num_to_free < MP_ARRAY_SIZE(to_free)) {
+            to_free[num_to_free++] = cur;
+        } else {
+            talloc_free(cur);
+        }
+    }
+
+    struct mp_aframe *unused_kept = NULL;
+    if (kept) {
+        if (kept_pos > 0) {
+            mp_aframe_set_size(kept, kept_pos);
+            p->pending = kept;
+        } else {
+            unused_kept = kept;
+        }
+    }
+
+    mp_mutex_unlock(&p->lock);
+
+    for (int i = 0; i < num_to_free; i++)
+        talloc_free(to_free[i]);
+    talloc_free(unused_kept);
+
+    if (fade) {
+        if (fade_pos > 0) {
+            mp_aframe_set_size(fade, fade_pos);
+            *out_fade_frame = fade;
+        } else {
+            talloc_free(fade);
+        }
+    }
+
+    *out_discarded_samples = discarded;
+    *out_splice_pts = splice_pts;
+    return discarded > 0;
+}
+
 // Fully stop playback; clear buffers, including queue.
 void ao_reset(struct ao *ao)
 {
@@ -330,6 +532,7 @@ void ao_reset(struct ao *ao)
     mp_async_queue_reset(p->queue);
     mp_filter_reset(p->filter_root);
     mp_async_queue_resume_reading(p->queue);
+    p->reset_gen++;
 
     if (!ao->stream_silence && ao->driver->reset) {
         if (ao->driver->write) {

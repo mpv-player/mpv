@@ -96,6 +96,12 @@ bool ao_untimed(struct ao *ao);
 int ao_control(struct ao *ao, enum aocontrol cmd, void *arg);
 void ao_set_gain(struct ao *ao, float gain);
 double ao_get_delay(struct ao *ao);
+struct mp_aframe;
+void ao_get_queue_cursor(struct ao *ao, int64_t *out_queued,
+                         uint64_t *out_consumed, uint64_t *out_reset_gen);
+bool ao_trim_queue(struct ao *ao, int keep_samples, int fade_samples,
+                   int64_t *out_discarded_samples, double *out_splice_pts,
+                   struct mp_aframe **out_fade_frame);
 void ao_reset(struct ao *ao);
 void ao_start(struct ao *ao);
 void ao_set_paused(struct ao *ao, bool paused, bool eof);
