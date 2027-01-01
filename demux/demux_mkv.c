@@ -251,7 +251,7 @@ struct demux_mkv_opts {
     double subtitle_preroll_secs_index;
     int probe_duration;
     bool probe_start_time;
-    bool crop_compat;
+    int crop_compat;
 };
 
 const struct m_sub_options demux_mkv_conf = {
@@ -265,7 +265,8 @@ const struct m_sub_options demux_mkv_conf = {
         {"probe-video-duration", OPT_CHOICE(probe_duration,
             {"no", 0}, {"yes", 1}, {"full", 2})},
         {"probe-start-time", OPT_BOOL(probe_start_time)},
-        {"crop-compat", OPT_BOOL(crop_compat)},
+        {"crop-compat", OPT_CHOICE(crop_compat,
+            {"no", 0}, {"yes", 1}, {"auto", 2})},
         {0}
     },
     .size = sizeof(struct demux_mkv_opts),
@@ -274,7 +275,7 @@ const struct m_sub_options demux_mkv_conf = {
         .subtitle_preroll_secs = 1.0,
         .subtitle_preroll_secs_index = 10.0,
         .probe_start_time = true,
-        .crop_compat = true,
+        .crop_compat = 2,
     },
     .change_flags = UPDATE_DEMUXER,
 };
@@ -1764,8 +1765,22 @@ static int demux_mkv_open_video(demuxer_t *demuxer, mkv_track_t *track, int idx)
     // <https://github.com/ietf-wg-cellar/matroska-specification/pull/947>
     // <https://gitlab.com/mbunkus/mkvtoolnix/-/issues/2389>
     // <https://github.com/mpv-player/mpv/pull/13446>
-    int crop_compat_w = mkv_d->opts->crop_compat ? track->v_width : mp_rect_w(crop);
-    int crop_compat_h = mkv_d->opts->crop_compat ? track->v_height : mp_rect_h(crop);
+    //
+    // In auto mode, guess which of the two conventions the file follows by
+    // checking which picture the display size has the aspect ratio of.
+    bool crop_compat = mkv_d->opts->crop_compat != 0;
+    if (mkv_d->opts->crop_compat == 2 && sh_v->crop.x1 && track->v_dwidth_set &&
+        track->v_dheight_set)
+    {
+        int64_t dw64 = track->v_dwidth, dh64 = track->v_dheight;
+        bool is_full = dw64 * track->v_height == dh64 * track->v_width;
+        bool is_cropped = dw64 * mp_rect_h(crop) == dh64 * mp_rect_w(crop);
+        if (is_cropped && !is_full)
+            crop_compat = false;
+    }
+
+    int crop_compat_w = crop_compat ? track->v_width : mp_rect_w(crop);
+    int crop_compat_h = crop_compat ? track->v_height : mp_rect_h(crop);
 
     int dw = track->v_dwidth_set ? track->v_dwidth : crop_compat_w;
     int dh = track->v_dheight_set ? track->v_dheight : crop_compat_h;

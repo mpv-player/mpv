@@ -4276,11 +4276,17 @@ Demuxer
     file and can make a reliable estimate even without an index present (such
     as partial files).
 
-``--demuxer-mkv-crop-compat=<yes|no>``
+``--demuxer-mkv-crop-compat=<yes|no|auto>``
     Enable compatibility mode for files that do not fully comply with the
-    Matroska specification. (default: yes)
+    Matroska specification. (default: auto)
 
     Most files containing cropping metadata require this mode to display correctly.
+
+    ``auto`` picks the interpretation per file: if DisplayWidth and
+    DisplayHeight have the aspect ratio of the cropped picture, but not that of
+    the uncropped one, they are taken to follow the specification (as ``no``).
+    In every other case, including files with no cropping or no display size,
+    it behaves as ``yes``.
 
     If this option is enabled, crop metadata will be applied before calculating
     the video's aspect ratio, ensuring it is cropped accordingly. If this option
