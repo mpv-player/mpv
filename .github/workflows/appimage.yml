@@ -1,0 +1,137 @@
+name: Release (AppImage)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (example: 1.0.0)"
+        required: false
+        type: string
+
+      prerelease:
+        description: "Mark as prerelease"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: "Build AppImage (${{ matrix.arch }})"
+    runs-on: ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: ubuntu-24.04
+            arch: x86_64
+            container: archlinux:latest
+          - runs-on: ubuntu-24.04-arm
+            arch: aarch64
+            container: ghcr.io/pkgforge-dev/archlinux:latest
+
+    container: ${{ matrix.container }}
+
+    steps:
+      - name: Preparing Container
+        uses: pkgforge-dev/anylinux-setup-action@v2
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm archlinux-keyring
+          pacman -Syu --noconfirm \
+            base-devel \
+            dav1d \
+            lame \
+            lcms2 \
+            libarchive \
+            libass \
+            libcdio \
+            libcdio-paranoia \
+            libdrm \
+            libdvdnav \
+            libdvdread \
+            libfdk-aac \
+            libjpeg-turbo \
+            libogg \
+            libplacebo \
+            libpulse \
+            libvdpau \
+            libx11 \
+            libxext \
+            libxkbcommon \
+            libxpresent \
+            libxrandr \
+            libxss \
+            libxv \
+            luajit \
+            meson \
+            nasm \
+            openal \
+            patchelf \
+            pkg-config \
+            pulseaudio \
+            pulseaudio-alsa \
+            rubberband \
+            spirv-headers \
+            sudo \
+            uchardet \
+            vulkan-headers \
+            vulkan-icd-loader \
+            wayland \
+            wayland-protocols \
+            wget \
+            xorg-server-xvfb \
+            zlib \
+            zsync
+
+      - name: Build AppImage
+        run: |
+          wget -4 --tries=3 -O ci/test-video.mp4 "https://raw.githubusercontent.com/pkgforge-dev/mpv-AppImage/main/test-video.mp4"
+          cd ci
+          sh ./build-appimage.sh
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: AppImage-${{ matrix.arch }}
+          path: ci/dist/
+
+  release:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '')
+    needs: [build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: AppImage-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          files: |
+            dist/*.AppImage
+            dist/*.zsync
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ github.event.inputs.prerelease == 'true' }}
