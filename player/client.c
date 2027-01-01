@@ -59,6 +59,14 @@
  *
  */
 
+struct client_thread {
+    mp_thread thread;
+    void (*fn)(void *);
+    void *arg;
+    bool detached; // only accessed by the thread itself
+    atomic_bool done; // about to end
+};
+
 struct mp_client_api {
     struct MPContext *mpctx;
 
@@ -76,6 +84,9 @@ struct mp_client_api {
     // clients.
     uint64_t clients_list_change_ts;
     int64_t id_alloc;
+
+    struct client_thread **threads; // see mp_client_start_thread()
+    int num_threads;
 
     struct mp_custom_protocol *custom_protocols;
     int num_custom_protocols;
@@ -186,11 +197,63 @@ void mp_clients_init(struct MPContext *mpctx)
     mp_mutex_init(&mpctx->clients->lock);
 }
 
+static MP_THREAD_VOID client_thread(void *p)
+{
+    struct client_thread *t = p;
+    t->fn(t->arg);
+    if (t->detached) {
+        talloc_free(t);
+    } else {
+        atomic_store(&t->done, true);
+    }
+    MP_THREAD_RETURN();
+}
+
+static void join_threads(struct mp_client_api *clients, bool wait)
+{
+    for (int n = clients->num_threads - 1; n >= 0; n--) {
+        struct client_thread *t = clients->threads[n];
+        if (!wait && !atomic_load(&t->done))
+            continue;
+        MP_TARRAY_REMOVE_AT(clients->threads, clients->num_threads, n);
+        if (mp_thread_id_equal(mp_thread_get_id(t->thread), mp_thread_current_id())) {
+            // The last handle belonged to this thread, so it's destroying the core.
+            mp_thread_detach(t->thread);
+            t->detached = true;
+        } else {
+            mp_thread_join(t->thread);
+            talloc_free(t);
+        }
+    }
+}
+
+bool mp_client_start_thread(struct mpv_handle *ctx, void (*fn)(void *), void *arg)
+{
+    struct mp_client_api *clients = ctx->clients;
+    struct client_thread *t = talloc_ptrtype(NULL, t);
+    *t = (struct client_thread){.fn = fn, .arg = arg};
+
+    mp_mutex_lock(&clients->lock);
+    // Don't collect threads which ended long ago.
+    join_threads(clients, false);
+    bool ok = !mp_thread_create(&t->thread, client_thread, t);
+    if (ok)
+        MP_TARRAY_APPEND(clients, clients->threads, clients->num_threads, t);
+    mp_mutex_unlock(&clients->lock);
+
+    if (!ok)
+        talloc_free(t);
+    return ok;
+}
+
 void mp_clients_destroy(struct MPContext *mpctx)
 {
     if (!mpctx->clients)
         return;
     mp_assert(mpctx->clients->num_clients == 0);
+
+    // None of them has a handle anymore, so all are about to end.
+    join_threads(mpctx->clients, true);
 
     // The API user is supposed to call mpv_render_context_free(). It's simply
     // not allowed not to do this.

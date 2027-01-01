@@ -497,7 +497,7 @@ static MP_THREAD_VOID win_event_loop_fn(void *arg)
     MP_THREAD_RETURN();
 }
 
-static MP_THREAD_VOID mpv_event_loop_fn(void *arg)
+static void mpv_event_loop_fn(void *arg)
 {
     mp_thread_set_name("smtc/mpv");
     auto mpv = static_cast<mpv_handle *>(arg);
@@ -573,14 +573,10 @@ static MP_THREAD_VOID mpv_event_loop_fn(void *arg)
 
 done:
     mpv_destroy(mpv);
-    MP_THREAD_RETURN();
 }
 
 void mp_smtc_init(mpv_handle *mpv)
 {
-    mp_thread mpv_event_loop;
-    if (!mp_thread_create(&mpv_event_loop, mpv_event_loop_fn, mpv))
-        mp_thread_detach(mpv_event_loop);
-    else
+    if (!mp_client_start_thread(mpv, mpv_event_loop_fn, mpv))
         mpv_destroy(mpv);
 }

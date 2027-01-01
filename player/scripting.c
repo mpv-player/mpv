@@ -94,12 +94,9 @@ static void run_script(struct mp_script_args *arg)
     mpv_destroy(client);
 }
 
-static MP_THREAD_VOID script_thread(void *p)
+static void script_thread(void *p)
 {
-    struct mp_script_args *arg = p;
-    run_script(arg);
-
-    MP_THREAD_RETURN();
+    run_script(p);
 }
 
 static int64_t mp_load_script(struct MPContext *mpctx, const char *fname)
@@ -187,13 +184,11 @@ static int64_t mp_load_script(struct MPContext *mpctx, const char *fname)
     if (backend->no_thread) {
         run_script(arg);
     } else {
-        mp_thread thread;
-        if (mp_thread_create(&thread, script_thread, arg)) {
+        if (!mp_client_start_thread(arg->client, script_thread, arg)) {
             mpv_destroy(arg->client);
             talloc_free(arg);
             return -1;
         }
-        mp_thread_detach(thread);
     }
 
     return id;
