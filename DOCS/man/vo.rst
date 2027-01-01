@@ -577,6 +577,7 @@ Available video output drivers are:
         WebP compression factor (default: 4)
     ``--vo-image-outdir=<dirname>``
         Specify the directory to save the image files to (default: ``./``).
+        An empty directory name restores the default.
 
 ``libmpv``
     For use with libmpv direct embedding. As a special case, on macOS it

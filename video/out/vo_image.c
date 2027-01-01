@@ -144,7 +144,7 @@ static int preinit(struct vo *vo)
 {
     struct priv *p = vo->priv;
     p->opts = mp_get_config_group(vo, vo->global, &vo_image_conf);
-    if (p->opts->outdir && !checked_mkdir(vo, p->opts->outdir))
+    if (p->opts->outdir && p->opts->outdir[0] && !checked_mkdir(vo, p->opts->outdir))
         return -1;
     return 0;
 }
