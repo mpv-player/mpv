@@ -673,8 +673,13 @@ static void append_ass(struct ass_state *ass, struct mp_osd_res *res,
     ass_set_frame_size(ass->render, res->w, res->h);
     ass_set_pixel_aspect(ass->render, res->display_par);
 
-    int ass_changed;
-    *img_list = ass_render_frame(ass->render, ass->track, 0, &ass_changed);
+    // libass reports a change for every render of a track without events,
+    // which is really changed only if previously there were images
+    int ass_changed = ass->had_images;
+    *img_list = NULL;
+    if (ass->track->n_events)
+        *img_list = ass_render_frame(ass->render, ass->track, 0, &ass_changed);
+    ass->had_images = *img_list;
 
     ass->changed |= ass_changed;
 

@@ -27,6 +27,7 @@ struct ass_state {
     struct ass_library *library;
     int res_x, res_y;
     bool changed;
+    bool had_images;
     struct mp_osd_res vo_res; // last known value
 };
 
