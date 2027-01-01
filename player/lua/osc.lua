@@ -2008,7 +2008,8 @@ local function bar_layout(direction, slim)
         lo.style = osc_styles.vidtitleBar
     end
 
-    t_r = t_r - geo.w - padX
+    -- In slimtopbar the title shares a row with the window controls.
+    t_r = math.min(t_r - geo.w - padX, edge_x2)
 
     -- Title
     geo = { x = t_l, y = geo.y, an = 4,
@@ -2017,7 +2018,7 @@ local function bar_layout(direction, slim)
     lo.geometry = geo
     lo.style = string.format("%s{\\clip(%f,%f,%f,%f)}",
         osc_styles.vidtitleBar,
-        geo.x, geo.y-geo.h, geo.w, geo.y+geo.h)
+        t_l, geo.y - geo.h, t_r, geo.y + geo.h)
 
     if slim then
         return
