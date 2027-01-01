@@ -82,6 +82,7 @@
 
 #include "osdep/io.h"
 #include "osdep/subprocess.h"
+#include "osdep/system.h"
 #include "osdep/terminal.h"
 
 #include "core.h"
@@ -4093,6 +4094,37 @@ static int mp_property_platform(void *ctx, struct m_property *prop,
     return m_property_strdup_ro(action, arg, PLATFORM);
 }
 
+char *mp_get_issue_url(void)
+{
+    void *tmp = talloc_new(NULL);
+
+    bstr version = bstr_strip_linebreaks(bstr0(mp_get_version_info(tmp)));
+    char *url = talloc_asprintf(NULL,
+        "https://github.com/mpv-player/mpv/issues/new?template=%s"
+        "&mpv_information=%s",
+        mp_get_issue_template(), mp_url_escape(tmp, bstrto0(tmp, version), NULL));
+
+    url = talloc_asprintf_append(url, "&other_information=%s",
+        mp_url_escape(tmp, mp_get_other_information(tmp), NULL));
+
+    talloc_free(tmp);
+    return url;
+}
+
+static int mp_property_issue_url(void *ctx, struct m_property *prop,
+                                 int action, void *arg)
+{
+    switch (action) {
+    case M_PROPERTY_GET:
+        *(char **)arg = mp_get_issue_url();
+        return M_PROPERTY_OK;
+    case M_PROPERTY_GET_TYPE:
+        *(struct m_option *)arg = (struct m_option){.type = CONF_TYPE_STRING};
+        return M_PROPERTY_OK;
+    }
+    return M_PROPERTY_NOT_IMPLEMENTED;
+}
+
 static int mp_property_alias(void *ctx, struct m_property *prop,
                              int action, void *arg)
 {
@@ -4920,6 +4952,7 @@ static const struct m_property mp_properties_base[] = {
     {"libplacebo-version", mp_property_libplacebo_version},
     {"subrandr-version", mp_property_subrandr_version},
     {"platform", mp_property_platform},
+    {"issue-url", mp_property_issue_url},
 
     {"options", mp_property_options},
     {"file-local-options", mp_property_local_options},

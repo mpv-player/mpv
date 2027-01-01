@@ -159,6 +159,10 @@ Available script bindings are:
 ``open-chat``
     Open mpv's chat in the browser.
 
+``report-issue``
+    Open a new issue on GitHub for the right Platform and important information
+    filled out.
+
 ``menu``
     Show a menu with miscellaneous entries.
 

@@ -439,6 +439,7 @@ if features['cocoa']
     dependencies += cocoa
     path_source += files('osdep/path-mac.m')
     sources += files('osdep/language-mac.c',
+                     'osdep/system-mac.c',
                      'osdep/utils-mac.c',
                      'osdep/mac/app_bridge.m',
                      'player/clipboard/clipboard-mac.m')
@@ -458,7 +459,8 @@ if posix
 endif
 
 if posix and not features['cocoa']
-    sources += files('osdep/language-posix.c')
+    sources += files('osdep/language-posix.c',
+                     'osdep/system-posix.c')
     main_fn_source = files('osdep/main-fn-unix.c')
 endif
 
@@ -548,6 +550,7 @@ if features['win32-desktop']
     sources += files('input/ipc-win.c',
                      'player/clipboard/clipboard-win.c',
                      'osdep/language-win.c',
+                     'osdep/system-win.c',
                      'osdep/terminal-win.c',
                      'osdep/w32_register.c',
                      'video/out/w32_common.c',

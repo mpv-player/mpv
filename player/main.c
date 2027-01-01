@@ -157,14 +157,25 @@ void mp_update_logging(struct MPContext *mpctx, bool preinit)
         mp_encoder_update_log(mpctx->global);
 }
 
+char *mp_get_version_info(void *talloc_ctx)
+{
+    char *res = talloc_asprintf(talloc_ctx, "%s %s\n", mpv_version, mpv_copyright);
+    if (strcmp(mpv_builddate, "UNKNOWN"))
+        res = talloc_asprintf_append(res, " built on %s\n", mpv_builddate);
+    res = talloc_asprintf_append(res, "libplacebo version: %s\n", PL_VERSION);
+    char *libs = get_library_versions();
+    res = talloc_asprintf_append(res, "%s", libs);
+    talloc_free(libs);
+    return res;
+}
+
 void mp_print_version(struct mp_log *log, int always)
 {
     int v = always ? MSGL_INFO : MSGL_V;
-    mp_msg(log, v, "%s %s\n", mpv_version, mpv_copyright);
-    if (strcmp(mpv_builddate, "UNKNOWN"))
-        mp_msg(log, v, " built on %s\n", mpv_builddate);
-    mp_msg(log, v, "libplacebo version: %s\n", PL_VERSION);
-    check_library_versions(log, v);
+    char *info = mp_get_version_info(NULL);
+    mp_msg(log, v, "%s", info);
+    talloc_free(info);
+    check_library_versions(log);
     // Only in verbose mode.
     if (!always) {
         mp_msg(log, MSGL_V, "Configuration: " CONFIGURATION "\n");

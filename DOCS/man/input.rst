@@ -4206,6 +4206,11 @@ Property list
     The mpv version/copyright string. Depending on how the binary was built, it
     might contain either a release version, or just a git hash.
 
+``issue-url``
+    The URL for reporting an issue on GitHub for the current platform. It is
+    created in a way that it automatically fills certain fields with the
+    required information, like version information.
+
 ``mpv-configuration``
     The configuration arguments that were passed to the build system. If the
     meson version used to compile mpv is older than 1.1.0, then a hardcoded
