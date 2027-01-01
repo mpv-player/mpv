@@ -72,6 +72,19 @@ static int wrap_fbo(struct libmpv_gpu_context *ctx, mpv_render_param *params,
     return 0;
 }
 
+static int get_target_size(struct libmpv_gpu_context *ctx, mpv_render_param *params,
+                           int *out_w, int *out_h)
+{
+    struct ra_tex *tex;
+    int err = wrap_fbo(ctx, params, &tex);
+    if (err < 0)
+        return err;
+
+    *out_w = tex->params.w;
+    *out_h = tex->params.h;
+    return 0;
+}
+
 static void done_frame(struct libmpv_gpu_context *ctx, bool ds)
 {
     struct priv *p = ctx->priv;
@@ -95,6 +108,7 @@ static void destroy(struct libmpv_gpu_context *ctx)
 const struct libmpv_gpu_context_fns libmpv_gpu_context_d3d11 = {
     .api_name   = MPV_RENDER_API_TYPE_D3D11,
     .init       = init,
+    .get_target_size = get_target_size,
     .wrap_fbo   = wrap_fbo,
     .done_frame = done_frame,
     .destroy    = destroy,

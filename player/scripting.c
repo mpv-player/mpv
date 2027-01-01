@@ -376,6 +376,8 @@ static void init_sym_table(struct mp_script_args *args, void *lib) {
     INIT_SYM(mpv_render_context_render);
     INIT_SYM(mpv_render_context_report_swap);
     INIT_SYM(mpv_render_context_free);
+    INIT_SYM(mpv_vulkan_min_api_version);
+    INIT_SYM(mpv_vulkan_required_features);
 
     INIT_SYM(mpv_stream_cb_add_ro);
 

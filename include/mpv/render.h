@@ -51,6 +51,7 @@ extern "C" {
  *
  * Direct3D 11: via MPV_RENDER_API_TYPE_D3D11, see render_d3d11.h header.
  * OpenGL: via MPV_RENDER_API_TYPE_OPENGL, see render_gl.h header.
+ * Vulkan: via MPV_RENDER_API_TYPE_VULKAN, see render_vk.h header.
  * Software: via MPV_RENDER_API_TYPE_SW, see section "Software renderer"
  *
  * Renderers
@@ -224,8 +225,8 @@ typedef enum mpv_render_param_type {
      * Type: int*
      * This implies the depth of the surface passed to the render function in
      * bits per channel. If omitted or set to 0, the renderer will use the
-     * depth of the texture format with the Direct3D 11 backend, and assume 8
-     * otherwise. Typically used to control dithering.
+     * depth of the texture format with the Direct3D 11 and Vulkan backends,
+     * and assume 8 otherwise. Typically used to control dithering.
      */
     MPV_RENDER_PARAM_DEPTH = 5,
     /**
@@ -456,6 +457,30 @@ typedef enum mpv_render_param_type {
      * Ignored with MPV_RENDER_API_TYPE_SW.
      */
     MPV_RENDER_PARAM_RENDERER = 23,
+    /**
+     * Parameters for a Vulkan device created by mpv. Valid for
+     * mpv_render_context_create(). MPV_RENDER_API_TYPE_VULKAN requires either
+     * this or MPV_RENDER_PARAM_VULKAN_IMPORT_PARAMS. See render_vk.h.
+     * Type: mpv_vulkan_init_params*
+     */
+    MPV_RENDER_PARAM_VULKAN_INIT_PARAMS = 24,
+    /**
+     * Describes a Vulkan render target. Valid for mpv_render_context_render().
+     * Type: mpv_vulkan_fbo*
+     */
+    MPV_RENDER_PARAM_VULKAN_FBO = 25,
+    /**
+     * Return the Vulkan objects used by the render context. Valid for
+     * mpv_render_context_get_info() with MPV_RENDER_API_TYPE_VULKAN.
+     * Type: mpv_vulkan_device_info*
+     */
+    MPV_RENDER_PARAM_VULKAN_DEVICE_INFO = 26,
+    /**
+     * Parameters for a Vulkan device created by the API user. Valid for
+     * mpv_render_context_create(). See render_vk.h.
+     * Type: mpv_vulkan_import_params*
+     */
+    MPV_RENDER_PARAM_VULKAN_IMPORT_PARAMS = 27,
 } mpv_render_param_type;
 
 /**
@@ -502,6 +527,8 @@ typedef struct mpv_render_param {
 #define MPV_RENDER_API_TYPE_D3D11 "d3d11"
 // See render_gl.h
 #define MPV_RENDER_API_TYPE_OPENGL "opengl"
+// See render_vk.h
+#define MPV_RENDER_API_TYPE_VULKAN "vulkan"
 // See section "Software renderer"
 #define MPV_RENDER_API_TYPE_SW "sw"
 
@@ -610,8 +637,10 @@ typedef struct mpv_render_frame_info {
  *               MPV_RENDER_PARAM_API_TYPE is required, and most backends will
  *               require another backend-specific parameter.
  * @return error code, including but not limited to:
- *      MPV_ERROR_UNSUPPORTED: the OpenGL version is not supported
- *                             (or required extensions are missing)
+ *      MPV_ERROR_UNSUPPORTED: the graphics API does not meet the requirements
+ *                             of the backend, such as an OpenGL version that
+ *                             is too old, or an imported Vulkan device without
+ *                             the required features
  *      MPV_ERROR_NOT_IMPLEMENTED: an unknown API type or renderer was
  *                                 provided, or support for the requested API
  *                                 was not built in the used libmpv binary.
@@ -775,6 +804,26 @@ MPV_EXPORT void mpv_render_context_report_swap(mpv_render_context *ctx);
  */
 MPV_EXPORT void mpv_render_context_free(mpv_render_context *ctx);
 
+/**
+ * Return the minimum Vulkan API version of an instance or device that the API
+ * user passes to mpv, for an instance as VkApplicationInfo.apiVersion.
+ *
+ * @return the version, or 0 if libmpv was built without Vulkan support.
+ */
+MPV_EXPORT uint32_t mpv_vulkan_min_api_version(void);
+
+/**
+ * Return the features that a device passed with
+ * MPV_RENDER_PARAM_VULKAN_IMPORT_PARAMS must have enabled, to be consulted
+ * when creating the device. mpv_render_context_create() fails with
+ * MPV_ERROR_UNSUPPORTED if one of them is missing.
+ *
+ * @return a VkPhysicalDeviceFeatures2 chain that is static and valid forever,
+ *         or NULL if libmpv was built without Vulkan support.
+ */
+struct VkPhysicalDeviceFeatures2;
+MPV_EXPORT const struct VkPhysicalDeviceFeatures2 *mpv_vulkan_required_features(void);
+
 #ifdef MPV_CPLUGIN_DYNAMIC_SYM
 
 MPV_DEFINE_SYM_PTR(mpv_render_context_create)
@@ -793,6 +842,10 @@ MPV_DEFINE_SYM_PTR(mpv_render_context_report_swap)
 #define mpv_render_context_report_swap pfn_mpv_render_context_report_swap
 MPV_DEFINE_SYM_PTR(mpv_render_context_free)
 #define mpv_render_context_free pfn_mpv_render_context_free
+MPV_DEFINE_SYM_PTR(mpv_vulkan_min_api_version)
+#define mpv_vulkan_min_api_version pfn_mpv_vulkan_min_api_version
+MPV_DEFINE_SYM_PTR(mpv_vulkan_required_features)
+#define mpv_vulkan_required_features pfn_mpv_vulkan_required_features
 
 #endif
 
