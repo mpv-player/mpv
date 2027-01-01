@@ -754,8 +754,9 @@ local function update_tracklist(_, track_list)
         if track.type == "audio" then
             state.audio_track_count = state.audio_track_count + 1
 
-            if track.selected and not state.current_tracks["audio"] then
-                state.current_tracks["audio"] = state.audio_track_count
+            if track.selected then
+                state.current_tracks["audio"] = state.current_tracks["audio"]
+                                                and "+" or state.audio_track_count
             end
         elseif track.type == "sub" then
             state.sub_track_count = state.sub_track_count + 1
@@ -2340,7 +2341,7 @@ local function to_fraction(num, den)
     local sup = {['0']='\226\129\176',['1']='\194\185',    ['2']='\194\178',
                  ['3']='\194\179',    ['4']='\226\129\180',['5']='\226\129\181',
                  ['6']='\226\129\182',['7']='\226\129\183',['8']='\226\129\184',
-                 ['9']='\226\129\185',['-']='\226\129\187'}
+                 ['9']='\226\129\185',['-']='\226\129\187',['+']='\226\129\186'}
     local sub = {['0']='\226\130\128',['1']='\226\130\129',['2']='\226\130\130',
                  ['3']='\226\130\131',['4']='\226\130\132',['5']='\226\130\133',
                  ['6']='\226\130\134',['7']='\226\130\135',['8']='\226\130\136',
