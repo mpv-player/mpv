@@ -25,6 +25,8 @@ class MacCommon: Common {
     var swapTime: UInt64 = 0
     let swapLock: NSCondition = NSCondition()
 
+    @objc var framePixelSize: CGSize { return window?.framePixel.size ?? .zero }
+
     @objc init(_ vo: UnsafeMutablePointer<vo>) {
         let log = LogHelper(mp_log_new(vo, vo.pointee.log, "mac"))
         let option = OptionHelper(vo, vo.pointee.global)
@@ -118,6 +120,7 @@ class MacCommon: Common {
 
     @objc func update(alpha: Bool) {
         layer?.wantsAlpha = alpha
+        if window == nil { return }
         DispatchQueue.main.sync {
             window?.isOpaque = !alpha
             window?.backgroundColor = alpha ? NSColor.clear : nil
@@ -176,7 +179,7 @@ class MacCommon: Common {
     }
 
     override func windowDidChangeBackingProperties() {
-        layer?.contentsScale = window?.backingScaleFactor ?? 1
+        layer?.contentsScale = view?.window?.backingScaleFactor ?? 1
         windowDidResize()
     }
 

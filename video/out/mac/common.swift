@@ -123,13 +123,11 @@ class Common: NSObject {
 
     func initView(_ vo: UnsafeMutablePointer<vo>, _ layer: CALayer) {
         let (_, wr, _) = getInitProperties(vo)
+        initView(View(frame: wr, common: self), layer)
+    }
 
-        view = View(frame: wr, common: self)
-        guard let view = self.view else {
-            log.error("Something went wrong, no View was initialized")
-            exit(1)
-        }
-
+    func initView(_ view: View, _ layer: CALayer) {
+        self.view = view
         view.layer = layer
         view.wantsLayer = true
         view.layerContentsPlacement = .scaleProportionallyToFit
@@ -189,7 +187,7 @@ class Common: NSObject {
     }
 
     func updateDisplaylink() {
-        guard let screen = window?.screen, let link = self.link else {
+        guard let screen = getCurrentScreen(), let link = self.link else {
             log.warning("Couldn't update DisplayLink, no Screen or DisplayLink available")
             return
         }
@@ -543,6 +541,7 @@ class Common: NSObject {
                      TypeHelper.toPointer(&option.voPtr.pointee.autofit_smaller),
                      TypeHelper.toPointer(&option.voPtr.pointee.autofit_larger):
                     DispatchQueue.main.async {
+                        if self.window == nil { return }
                         let (_, wr, forcePosition) = self.getInitProperties(vo)
                         forcePosition ? self.window?.updateFrame(wr) : self.window?.updateSize(wr.size)
                     }
@@ -604,6 +603,7 @@ class Common: NSObject {
             }
             return VO_NOTIMPL
         case VOCTRL_GET_UNFS_WINDOW_SIZE:
+            if window == nil { return VO_FALSE }
             let sizeData = data!.assumingMemoryBound(to: Int32.self)
             let size = UnsafeMutableBufferPointer(start: sizeData, count: 2)
             let rect = (Bool(option.vo.hidpi_window_scale) ? window?.unfsContentFrame

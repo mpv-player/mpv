@@ -36,7 +36,7 @@ class AppHub: NSObject {
     var cocoaCb: CocoaCB?
 #endif
 
-    var isApplication: Bool { return NSApp is Application }
+    @objc var isApplication: Bool { return NSApp is Application }
     var isBundle: Bool { return ProcessInfo.processInfo.environment["MPVBUNDLE"] == "true" }
     var openEvents: Int = 0
 
