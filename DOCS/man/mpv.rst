@@ -48,7 +48,7 @@ configuring keybindings.
 
 See also ``--input-test`` for interactive binding details by key, and the
 `stats`_ built-in script for key bindings list (including print to terminal). By
-default, the ? key toggles the display of this list.
+default, the F1 and ? keys toggles the display of this list.
 
 Keyboard Control
 ----------------
@@ -275,7 +275,7 @@ i and I
     file such as codec, framerate, number of dropped frames and so on. See
     `STATS`_ for more information.
 
-?
+F1 and ?
     Toggle an overlay displaying the active key bindings. See `STATS`_ for more
     information.
 
