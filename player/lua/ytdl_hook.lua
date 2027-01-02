@@ -978,7 +978,8 @@ local function run_ytdl_hook(url)
         if o.ytdl_path:match("[^" .. separator .. "]") then
             ytdl.paths_to_search = {}
             for path in o.ytdl_path:gmatch("[^" .. separator .. "]+") do
-                table.insert(ytdl.paths_to_search, path)
+                local expanded = mp.command_native({"expand-path", path})
+                table.insert(ytdl.paths_to_search, expanded)
             end
         end
 
