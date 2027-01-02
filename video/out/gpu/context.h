@@ -132,9 +132,9 @@ struct ra_swapchain_fns {
     // they persist.
     bool (*start_frame)(struct ra_swapchain *sw, struct ra_fbo *out_fbo);
 
-    // Present the frame. Issued in lockstep with start_frame, with rendering
-    // commands in between. The `frame` is just there for timing data, for
-    // swapchains smart enough to do something with it.
+    // Finish rendering the frame. Issued in lockstep with start_frame, with
+    // rendering commands in between. The `frame` is just there for timing data,
+    // for swapchains smart enough to do something with it.
     bool (*submit_frame)(struct ra_swapchain *sw, const struct vo_frame *frame);
 
     // Performs a buffer swap. This blocks for as long as necessary to meet

@@ -148,6 +148,7 @@ struct priv {
     struct vulkan_opts *opts;
     struct ra_ctx_params params;
     struct ra_tex proxy_tex;
+    bool frame_pending;
 };
 
 static const struct ra_swapchain_fns vulkan_swapchain;
@@ -634,12 +635,17 @@ static bool start_frame(struct ra_swapchain *sw, struct ra_fbo *out_fbo)
 static bool submit_frame(struct ra_swapchain *sw, const struct vo_frame *frame)
 {
     struct priv *p = sw->priv;
-    return pl_swapchain_submit_frame(p->vk->swapchain);
+    pl_gpu_flush(p->vk->gpu);
+    p->frame_pending = true;
+    return true;
 }
 
 static void swap_buffers(struct ra_swapchain *sw)
 {
     struct priv *p = sw->priv;
+    if (p->frame_pending && !pl_swapchain_submit_frame(p->vk->swapchain))
+        MP_ERR(sw->ctx, "Failed presenting frame!\n");
+    p->frame_pending = false;
     pl_swapchain_swap_buffers(p->vk->swapchain);
     if (p->params.swap_buffers)
         p->params.swap_buffers(sw->ctx);
