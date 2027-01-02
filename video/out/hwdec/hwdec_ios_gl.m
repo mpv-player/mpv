@@ -50,7 +50,7 @@ static bool check_hwdec(const struct ra_hwdec *hw)
 }
 
 // In GLES3 mode, CVOpenGLESTextureCacheCreateTextureFromImage()
-// will return error -6683 unless invoked with GL_LUMINANCE and
+// used to return error -6683 unless invoked with GL_LUMINANCE and
 // GL_LUMINANCE_ALPHA (http://stackoverflow.com/q/36213994/332798)
 // If a format trues to use GL_RED/GL_RG instead, try to find a format
 // that uses GL_LUMINANCE[_ALPHA] instead.
@@ -89,8 +89,8 @@ static int mapper_init(struct ra_hwdec_mapper *mapper)
     struct priv *p = mapper->priv;
 
     for (int n = 0; n < p->desc.num_planes; n++) {
-        p->desc.planes[n] = find_la_variant(mapper->ra, p->desc.planes[n]);
-        if (!p->desc.planes[n] || p->desc.planes[n]->ctype != RA_CTYPE_UNORM) {
+        const struct ra_format *la_fmt = find_la_variant(mapper->ra, p->desc.planes[n]);
+        if (!la_fmt || la_fmt->ctype != RA_CTYPE_UNORM) {
             MP_ERR(mapper, "Format unsupported.\n");
             return -1;
         }
@@ -160,6 +160,28 @@ static int mapper_map(struct ra_hwdec_mapper *mapper)
             type,
             i,
             &p->gl_planes[i]);
+
+        // GL_LUMINANCE_ALPHA reads the second plane as (U,U) on iOS GLES backed by Metal,
+        // so the LUMINANCE_ALPHA variant is only a fallback for the -6683 case.
+        const struct ra_format *la_fmt = find_la_variant(mapper->ra, fmt);
+        if (err == kCVReturnPixelBufferNotOpenGLCompatible && la_fmt && la_fmt != fmt) {
+            MP_VERBOSE(mapper, "plane %d: falling back to %s\n", i, la_fmt->name);
+            p->desc.planes[i] = fmt = la_fmt;
+            ra_gl_get_format(fmt, &internal_format, &format, &type);
+            err = CVOpenGLESTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault,
+                p->gl_texture_cache,
+                p->pbuf,
+                NULL,
+                GL_TEXTURE_2D,
+                internal_format,
+                CVPixelBufferGetWidthOfPlane(p->pbuf, i),
+                CVPixelBufferGetHeightOfPlane(p->pbuf, i),
+                format,
+                type,
+                i,
+                &p->gl_planes[i]);
+        }
 
         if (err != noErr) {
             MP_ERR(mapper, "error creating texture for plane %d: %d\n", i, err);
