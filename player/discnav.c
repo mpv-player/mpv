@@ -157,7 +157,7 @@ bool disc_nav_mouse_pos_to_src(struct MPContext *mpctx, int src_w, int src_h,
     // transform, the button coordinates span the frame as decoded.
     struct mp_image_params par = vo_get_current_params(vo);
     int rotate = 0;
-    if ((vo->driver->caps & VO_CAP_ROTATE90) && par.rotate % 90 == 0)
+    if ((vo->caps & VO_CAP_ROTATE90) && par.rotate % 90 == 0)
         rotate = par.rotate % 360;
     int fw = par.w, fh = par.h;
     if (rotate % 180 == 90)
@@ -174,7 +174,7 @@ bool disc_nav_mouse_pos_to_src(struct MPContext *mpctx, int src_w, int src_h,
         vy = 1 - vy;
     if (rotate == 180 || rotate == 270)
         vx = 1 - vx;
-    if ((vo->driver->caps & VO_CAP_VFLIP) && par.vflip)
+    if ((vo->caps & VO_CAP_VFLIP) && par.vflip)
         vy = 1 - vy;
     *out_x = MPMIN((int)(vx * src_w), src_w - 1);
     *out_y = MPMIN((int)(vy * src_h), src_h - 1);
