@@ -388,6 +388,12 @@ int main(void)
     assert_int_equal(mp_chmap_diffn(&a, &b), 0);
     assert_int_equal(mp_chmap_diffn(&b, &a), 3);
 
+    // Channel counts that do not fit in an int must not wrap into range.
+    assert_false(mp_chmap_from_str(&a, bstr0("unknown4294967297")));
+    assert_false(mp_chmap_from_str(&a, bstr0("4294967298")));
+    assert_false(mp_chmap_from_str(&a, bstr0("unknown-4294967295")));
+    assert_true(mp_chmap_from_str(&a, bstr0("unknown2")));
+
     test_av_channel_layout_to_mp_chmap();
     test_mp_chmap_to_av_channel_layout();
     test_mp_chmap_to_av_layout_exact();

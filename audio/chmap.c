@@ -407,12 +407,12 @@ bool mp_chmap_from_str(struct mp_chmap *dst, bstr src)
         bool unknown = bstr_eatstart0(&t, "unknown");
         bstr rest;
         long long count = bstrtoll(t, &rest, 10);
-        if (rest.len == 0) {
+        if (rest.len == 0 && count >= 0 && count <= MP_NUM_CHANNELS) {
             struct mp_chmap res;
             if (unknown) {
-                mp_chmap_set_unknown(&res, count);
+                mp_chmap_set_unknown(&res, (int)count);
             } else {
-                mp_chmap_from_channels(&res, count);
+                mp_chmap_from_channels(&res, (int)count);
             }
             if (mp_chmap_is_valid(&res)) {
                 *dst = res;
