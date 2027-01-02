@@ -791,6 +791,21 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
 
     int changed;
     ASS_Image *imgs = ass_render_frame(renderer, track, ts, &changed);
+    float box_radius = 0;
+    int box_border_style = 0;
+    uint32_t box_back_color = 0;
+    if ((converted || shared_opts->ass_style_override[sd->order] == ASS_STYLE_OVERRIDE_FORCE) &&
+        opts->sub_style->border_style != 1 && opts->sub_style->back_rounded)
+    {
+        float radius = opts->sub_style->back_radius > 0
+            ? opts->sub_style->back_radius
+            : opts->sub_style->font_size * shared_opts->sub_scale[sd->order] * 0.25f;
+        box_radius = radius * (dim.h / 720.0f);
+        box_border_style = opts->sub_style->border_style;
+        box_back_color = MP_ASS_COLOR(opts->sub_style->back_color);
+    }
+    mp_sub_packer_set_box_radius(ctx->packer, box_radius, box_border_style,
+                                 box_back_color);
     mp_sub_packer_pack_ass(ctx->packer, &imgs, 1, changed, !converted, format, res);
 
 done:

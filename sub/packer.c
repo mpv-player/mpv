@@ -21,6 +21,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <assert.h>
+#include <math.h>
 
 #include "config.h"
 
@@ -40,14 +41,135 @@
 
 struct mp_sub_packer {
     struct sub_bitmap *cached_parts; // only for the array memory
+    int *cached_ass_types;           // parallel to cached_parts
     struct sub_bitmap *cached_subrandr_images;
     struct mp_image_pool *pool;
     struct mp_image *cached_img;
     struct sub_bitmaps cached_subs;
     bool cached_subs_valid;
+    float box_radius;
+    int box_border_style;
+    uint32_t box_back_color;
+    float cached_box_radius;
+    int cached_box_border_style;
+    uint32_t cached_box_back_color;
     struct sub_bitmap rgba_imgs[MP_SUB_BB_LIST_MAX];
     struct bitmap_packer *packer;
 };
+
+void mp_sub_packer_set_box_radius(struct mp_sub_packer *p, float radius,
+                                  int border_style, uint32_t back_color)
+{
+    if (radius <= 0 || border_style == 1) {
+        radius = 0;
+        border_style = 0;
+        back_color = 0;
+    }
+    p->box_radius = radius;
+    p->box_border_style = border_style;
+    p->box_back_color = back_color;
+}
+
+static bool is_solid_rect_bitmap(const uint8_t *bitmap, int w, int h, int stride)
+{
+    if (!bitmap || w <= 0 || h <= 0)
+        return false;
+    if (bitmap[0] != 255 || bitmap[w - 1] != 255 ||
+        bitmap[(h - 1) * stride] != 255 ||
+        bitmap[(h - 1) * stride + w - 1] != 255)
+        return false;
+    for (int x = 0; x < w; x++) {
+        if (bitmap[x] != 255 || bitmap[(h - 1) * stride + x] != 255)
+            return false;
+    }
+    return true;
+}
+
+static bool should_round_image(const struct sub_bitmap *b, int ass_type,
+                               int border_style, uint32_t back_color)
+{
+    if (border_style == 4) {
+        // libass emits the BorderStyle=4 background box as a solid
+        // IMAGE_TYPE_CHARACTER rectangle with color == BackColour.
+        if (ass_type != IMAGE_TYPE_CHARACTER)
+            return false;
+        if (b->libass.color != back_color)
+            return false;
+        return is_solid_rect_bitmap(b->bitmap, b->w, b->h, b->stride);
+    }
+    if (border_style == 3) {
+        if (ass_type != IMAGE_TYPE_OUTLINE && ass_type != IMAGE_TYPE_SHADOW)
+            return false;
+        return is_solid_rect_bitmap(b->bitmap, b->w, b->h, b->stride);
+    }
+    return false;
+}
+
+static float rounded_rect_corner_coverage(int x, int y, int w, int h, float R)
+{
+    // Match UIKit/SwiftUI CALayerCornerCurve.continuous corner curvature
+    // using a cubic superellipse over R = 1.42 * cornerRadius, which keeps
+    // the same diagonal corner depth (~0.293 * r) as a circular corner of
+    // radius r while smoothly ramping curvature from the straight edges.
+    float px = x + 0.5f;
+    float py = y + 0.5f;
+    float dx = 0.0f;
+    float dy = 0.0f;
+
+    if (px < R)
+        dx = R - px;
+    else if (px > w - R)
+        dx = px - (w - R);
+
+    if (py < R)
+        dy = R - py;
+    else if (py > h - R)
+        dy = py - (h - R);
+
+    if (dx <= 0.0f || dy <= 0.0f)
+        return 1.0f;
+
+    float u = dx / R;
+    float v = dy / R;
+    float f = u * u * u + v * v * v - 1.0f;
+    float gx = 3.0f * u * u / R;
+    float gy = 3.0f * v * v / R;
+    float grad = sqrtf(gx * gx + gy * gy);
+    float dist = grad > 1e-6f ? f / grad : 0.0f;
+    return MPCLAMP(0.5f - dist, 0.0f, 1.0f);
+}
+
+#define CONTINUOUS_CORNER_SPAN 1.42f
+
+static void apply_rounded_box_mask(uint8_t *base, int w, int h, int stride,
+                                   float radius)
+{
+    float R = MPCLAMP(radius * CONTINUOUS_CORNER_SPAN, 0.0f, MPMIN(w, h) * 0.5f);
+    if (R <= 0.0f)
+        return;
+
+    int ri = (int)ceilf(R);
+    ri = MPMIN(ri, (MPMIN(w, h) + 1) / 2);
+
+    for (int row = 0; row < ri; row++) {
+        int rows[2] = { row, h - 1 - row };
+        int num_rows = (rows[0] == rows[1]) ? 1 : 2;
+        for (int ry = 0; ry < num_rows; ry++) {
+            int y = rows[ry];
+            uint8_t *ptr = base + y * stride;
+            for (int col = 0; col < ri; col++) {
+                float cov = rounded_rect_corner_coverage(col, y, w, h, R);
+                if (cov >= 1.0f)
+                    break;
+                unsigned int m = (unsigned int)lroundf(cov * 255.0f);
+                ptr[col] = (uint8_t)((ptr[col] * m + 127) / 255);
+                int rx = w - 1 - col;
+                if (rx != col)
+                    ptr[rx] = (uint8_t)((ptr[rx] * m + 127) / 255);
+            }
+        }
+    }
+}
 
 // Free with talloc_free().
 struct mp_sub_packer *mp_sub_packer_alloc(void *ta_parent)
@@ -146,19 +268,26 @@ static void fill_padding_4(uint8_t *base, int w, int h, int stride, int padding)
 
 static void draw_ass_rgba(unsigned char *src, int src_w, int src_h,
                           int src_stride, unsigned char *dst, size_t dst_stride,
-                          int dst_x, int dst_y, uint32_t color)
+                          int dst_x, int dst_y, uint32_t color, float box_radius)
 {
     const unsigned int r = (color >> 24) & 0xff;
     const unsigned int g = (color >> 16) & 0xff;
     const unsigned int b = (color >>  8) & 0xff;
     const unsigned int a = 0xff - (color & 0xff);
+    const float rad = MPCLAMP(box_radius * CONTINUOUS_CORNER_SPAN, 0.0f,
+                              MPMIN(src_w, src_h) * 0.5f);
 
     dst += dst_y * dst_stride + dst_x * 4;
 
     for (int y = 0; y < src_h; y++, dst += dst_stride, src += src_stride) {
         uint32_t *dstrow = (uint32_t *) dst;
         for (int x = 0; x < src_w; x++) {
-            const unsigned int v = src[x];
+            unsigned int v = src[x];
+            if (rad > 0.0f && v > 0) {
+                float cov = rounded_rect_corner_coverage(x, y, src_w, src_h, rad);
+                if (cov < 1.0f)
+                    v = (v * (unsigned int)lroundf(cov * 255.0f) + 127) / 255;
+            }
             int rr = (r * a * v);
             int gg = (g * a * v);
             int bb = (b * a * v);
@@ -190,6 +319,12 @@ static bool pack_libass(struct mp_sub_packer *p, struct sub_bitmaps *res)
         struct sub_bitmap *b = &res->parts[n];
         void *pdata = base + b->src_y * stride + b->src_x;
         memcpy_pic(pdata, b->bitmap, b->w, b->h, stride, b->stride);
+        if (p->box_radius > 0.0f &&
+            should_round_image(b, p->cached_ass_types[n],
+                               p->box_border_style, p->box_back_color))
+        {
+            apply_rounded_box_mask(pdata, b->w, b->h, stride, p->box_radius);
+        }
         fill_padding_1(pdata, b->w, b->h, stride, padding);
 
         b->bitmap = pdata;
@@ -245,10 +380,15 @@ static bool pack_rgba(struct mp_sub_packer *p, struct sub_bitmaps *res)
                 s->y >= b->y + b->h || s->y + s->h <= b->y)
                 continue;
 
+            float radius = (p->box_radius > 0.0f &&
+                            should_round_image(s, p->cached_ass_types[i],
+                                               p->box_border_style,
+                                               p->box_back_color))
+                         ? p->box_radius : 0.0f;
             draw_ass_rgba(s->bitmap, s->w, s->h, s->stride,
                           b->bitmap, b->stride,
                           s->x - b->x, s->y - b->y,
-                          s->libass.color);
+                          s->libass.color, radius);
         }
         fill_padding_4(b->bitmap, b->w, b->h, b->stride, padding);
     }
@@ -269,7 +409,10 @@ void mp_sub_packer_pack_ass(struct mp_sub_packer *p, ASS_Image **image_lists,
     int format = preferred_osd_format == SUBBITMAP_BGRA ? SUBBITMAP_BGRA
                                                         : SUBBITMAP_LIBASS;
 
-    if (p->cached_subs_valid && !image_lists_changed &&
+    bool box_changed = (p->box_radius != p->cached_box_radius ||
+                        p->box_border_style != p->cached_box_border_style ||
+                        p->box_back_color != p->cached_box_back_color);
+    if (p->cached_subs_valid && !image_lists_changed && !box_changed &&
         p->cached_subs.format == format)
     {
         *out = p->cached_subs;
@@ -291,7 +434,9 @@ void mp_sub_packer_pack_ass(struct mp_sub_packer *p, ASS_Image **image_lists,
             if (img->w == 0 || img->h == 0)
                 continue;
             MP_TARRAY_GROW(p, p->cached_parts, res.num_parts);
+            MP_TARRAY_GROW(p, p->cached_ass_types, res.num_parts);
             res.parts = p->cached_parts;
+            p->cached_ass_types[res.num_parts] = img->type;
             struct sub_bitmap *b = &res.parts[res.num_parts];
             b->bitmap = img->bitmap;
             b->stride = img->stride;
@@ -318,6 +463,9 @@ void mp_sub_packer_pack_ass(struct mp_sub_packer *p, ASS_Image **image_lists,
     p->cached_subs = res;
     p->cached_subs.change_id = 0;
     p->cached_subs_valid = true;
+    p->cached_box_radius = p->box_radius;
+    p->cached_box_border_style = p->box_border_style;
+    p->cached_box_back_color = p->box_back_color;
 }
 
 #if HAVE_SUBRANDR
@@ -413,6 +561,9 @@ void mp_sub_packer_pack_sbr(struct mp_sub_packer *p, sbr_instanced_raster_pass *
     *out = res;
     p->cached_subs = res;
     p->cached_subs_valid = true;
+    p->cached_box_radius = p->box_radius;
+    p->cached_box_border_style = p->box_border_style;
+    p->cached_box_back_color = p->box_back_color;
 }
 
 const struct sub_bitmaps *mp_sub_packer_get_cached(struct mp_sub_packer *p) {

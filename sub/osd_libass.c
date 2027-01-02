@@ -714,6 +714,21 @@ struct sub_bitmaps *osd_object_get_bitmaps(struct osd_state *osd,
 
 done:;
     struct sub_bitmaps out_imgs = {0};
+    float box_radius = 0;
+    int box_border_style = 0;
+    uint32_t box_back_color = 0;
+    if (obj->type == OSDTYPE_OSD && osd->opts->osd_style->border_style != 1 &&
+        osd->opts->osd_style->back_rounded)
+    {
+        float radius = osd->opts->osd_style->back_radius > 0
+            ? osd->opts->osd_style->back_radius
+            : osd->opts->osd_style->font_size * 0.25f;
+        box_radius = radius * (obj->vo_res.h / 720.0f);
+        box_border_style = osd->opts->osd_style->border_style;
+        box_back_color = MP_ASS_COLOR(osd->opts->osd_style->back_color);
+    }
+    mp_sub_packer_set_box_radius(obj->sub_packer, box_radius, box_border_style,
+                                 box_back_color);
     mp_sub_packer_pack_ass(obj->sub_packer, obj->ass_imgs, obj->num_externals + 1,
                        obj->changed, false, format, &out_imgs);
 

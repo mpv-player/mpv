@@ -3122,6 +3122,28 @@ Subtitles
 
     ``--sub-shadow-color`` is an alias for ``--sub-back-color``.
 
+``--sub-back-rounded=<yes|no>``
+    Round the corners of the subtitle background box.
+
+    Has an effect only when ``--sub-border-style`` is set to ``opaque-box`` or
+    ``background-box``. The corner radius can be customized with
+    ``--sub-back-radius``; when left at ``0``, it scales automatically with the
+    subtitle font size.
+
+    Default: ``no``
+
+``--sub-back-radius=<radius>``
+    Corner radius of the subtitle background box in scaled pixels (relative to
+    a 720p reference height, similar to ``--sub-font-size``). Clamped to half
+    of the box's smaller dimension.
+
+    Has an effect only when ``--sub-back-rounded=yes`` and
+    ``--sub-border-style`` is set to ``opaque-box`` or ``background-box``.
+    When set to ``0``, the radius is automatically scaled to 25% of the
+    effective subtitle font size.
+
+    Default: ``0`` (auto).
+
 ``--sub-outline-size=<size>``
     Size of the sub font outline in scaled pixels (see ``--sub-font-size``
     for details). A value of 0 disables outlines.
@@ -4957,6 +4979,12 @@ OSD
     See ``--sub-color``. Color used for OSD text background.
 
     ``--osd-shadow-color`` is an alias for ``--osd-back-color``.
+
+``--osd-back-rounded=<yes|no>``
+    See ``--sub-back-rounded``. Round the corners of the OSD text background box.
+
+``--osd-back-radius=<radius>``
+    See ``--sub-back-radius``. Corner radius used for OSD text background box.
 
 ``--osd-outline-size=<size>``
     Size of the OSD font outline in scaled pixels (see ``--sub-font-size``

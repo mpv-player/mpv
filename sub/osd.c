@@ -50,6 +50,8 @@ static const m_option_t style_opts[] = {
     {"color", OPT_COLOR(color)},
     {"outline-color", OPT_COLOR(outline_color)},
     {"back-color", OPT_COLOR(back_color)},
+    {"back-rounded", OPT_BOOL(back_rounded)},
+    {"back-radius", OPT_FLOAT(back_radius), M_RANGE(0, 100)},
     {"outline-size", OPT_FLOAT(outline_size)},
     {"border-color", OPT_ALIAS("outline-color"), .alias_use_prefix = true},
     {"shadow-color", OPT_ALIAS("back-color"), .alias_use_prefix = true},
