@@ -183,8 +183,13 @@ static int init(struct ao *ao)
     if (!init_audiounit(ao, asbd))
         goto coreaudio_error;
 
+    AudioDeviceID old_device = p->device;
     if (!register_hotplug_cb(ao))
         goto coreaudio_error;
+
+    AudioDeviceID device;
+    if (ca_select_device(ao, ao->device, &device) == noErr && device != old_device)
+        ao_request_reload(ao);
 
     reinit_latency(ao);
     ao->device_buffer = av_rescale(atomic_load(&p->hw_latency_ns), ao->samplerate, 1000000000) * 2;
