@@ -203,6 +203,8 @@ void osd_free(struct osd_state *osd);
 
 bool osd_query_and_reset_want_redraw(struct osd_state *osd);
 
+void osd_frame_begin(struct osd_state *osd, double pts);
+void osd_frame_end(struct osd_state *osd);
 void osd_set_text(struct osd_state *osd, const char *text);
 void osd_set_sub(struct osd_state *osd, int index, struct dec_sub *dec_sub);
 
