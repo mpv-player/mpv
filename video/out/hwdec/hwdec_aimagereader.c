@@ -125,6 +125,26 @@ static bool load_lib_functions(struct priv_owner *p, struct mp_log *log)
     return true;
 }
 
+static void release_surface(struct ra_hwdec *hw, JNIEnv *env, jobject surface)
+{
+    jclass surface_class = (*env)->GetObjectClass(env, surface);
+    if (!surface_class) {
+        MP_JNI_EXCEPTION_LOG(hw);
+        return;
+    }
+
+    jmethodID release = (*env)->GetMethodID(env, surface_class,
+                                            "release", "()V");
+    MP_JNI_LOCAL_FREEP(&surface_class);
+    if (!release) {
+        MP_JNI_EXCEPTION_LOG(hw);
+        return;
+    }
+
+    MP_JNI_CALL_VOID(surface, release);
+    MP_JNI_EXCEPTION_LOG(hw);
+}
+
 static int init(struct ra_hwdec *hw)
 {
     struct priv_owner *p = hw->priv;
@@ -177,12 +197,23 @@ static int init(struct ra_hwdec *hw)
     mp_assert(window);
 
     jobject surface = p->ANativeWindow_toSurface(env, window);
-    if (!surface) {
-        MP_ERR(hw, "toSurface returned null\n");
+    if (MP_JNI_EXCEPTION_LOG(hw) < 0 || !surface) {
+        if (surface) {
+            release_surface(hw, env, surface);
+            MP_JNI_LOCAL_FREEP(&surface);
+        }
+        MP_ERR(hw, "ANativeWindow_toSurface failed\n");
         return -1;
     }
     p->surface = (*env)->NewGlobalRef(env, surface);
-    (*env)->DeleteLocalRef(env, surface);
+    if (!p->surface) {
+        MP_JNI_EXCEPTION_LOG(hw);
+        release_surface(hw, env, surface);
+        MP_JNI_LOCAL_FREEP(&surface);
+        MP_ERR(hw, "Could not retain decoder Surface\n");
+        return -1;
+    }
+    MP_JNI_LOCAL_FREEP(&surface);
 
     p->hwctx = (struct mp_hwdec_ctx) {
         .driver_name = hw->driver->name,
@@ -204,20 +235,20 @@ static void uninit(struct ra_hwdec *hw)
 {
     struct priv_owner *p = hw->priv;
 
+    hwdec_devices_remove(hw->devs, &p->hwctx);
+    av_buffer_unref(&p->hwctx.av_device_ref);
+
     if (p->surface) {
         JNIEnv *env = MP_JNI_GET_ENV(hw);
         mp_assert(env);
-        (*env)->DeleteGlobalRef(env, p->surface);
-        p->surface = NULL;
+        release_surface(hw, env, p->surface);
+        MP_JNI_GLOBAL_FREEP(&p->surface);
     }
 
     if (p->reader) {
         p->AImageReader_delete(p->reader);
         p->reader = NULL;
     }
-
-    hwdec_devices_remove(hw->devs, &p->hwctx);
-    av_buffer_unref(&p->hwctx.av_device_ref);
 
     if (p->lib_handle) {
         dlclose(p->lib_handle);
