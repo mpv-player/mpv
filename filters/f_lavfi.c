@@ -70,6 +70,8 @@ struct lavfi {
     // Set to true once all inputs have been initialized, and the graph is
     // linked.
     bool initialized;
+    bool wait_for_audio_start;
+    double audio_start_pts;
 
     bool warned_nospeed;
 
@@ -435,6 +437,21 @@ static bool init_pads(struct lavfi *c)
         if (!pad->pending.type)
             return false;
 
+        // Most(?) FFmpeg audio filters mix samples from all inputs in order,
+        // and uses pts from its first input to drive playback, so trim the
+        // audio.
+        if (pad->pending.type == MP_FRAME_AUDIO &&
+            c->audio_start_pts != MP_NOPTS_VALUE)
+        {
+            struct mp_aframe *af = pad->pending.data;
+            mp_aframe_clip_timestamps(af, c->audio_start_pts, MP_NOPTS_VALUE);
+            if (!mp_aframe_get_size(af)) {
+                mp_frame_unref(&pad->pending);
+                mp_pin_out_request_data_next(pad->pin);
+                return false;
+            }
+        }
+
         if (mp_frame_is_data(pad->pending)) {
             mp_assert(pad->pending.type == pad->type);
 
@@ -560,6 +577,9 @@ static void dump_graph(struct lavfi *c)
 static void init_graph(struct lavfi *c)
 {
     mp_assert(!c->initialized);
+
+    if (c->wait_for_audio_start)
+        return;
 
     if (!c->graph)
         precreate_graph(c, false);
@@ -810,6 +830,8 @@ static void lavfi_reset(struct mp_filter *f)
     struct lavfi *c = f->priv;
 
     free_graph(c);
+    c->wait_for_audio_start = false;
+    c->audio_start_pts = MP_NOPTS_VALUE;
 
     for (int n = 0; n < c->num_in_pads; n++)
         mp_frame_unref(&c->in_pads[n]->pending);
@@ -858,6 +880,17 @@ static const struct mp_filter_info lavfi_filter = {
     .command = lavfi_command,
 };
 
+void mp_lavfi_set_audio_start_pts(struct mp_filter *f,
+                                  bool wait_for_audio_start, double pts)
+{
+    mp_assert(mp_filter_get_info(f) == &lavfi_filter);
+    struct lavfi *c = f->priv;
+    if (c->wait_for_audio_start && !wait_for_audio_start)
+        mp_filter_wakeup(f);
+    c->wait_for_audio_start = wait_for_audio_start;
+    c->audio_start_pts = pts;
+}
+
 static struct lavfi *lavfi_alloc(struct mp_filter *parent)
 {
     struct mp_filter *f = mp_filter_create(parent, &lavfi_filter);
@@ -869,6 +902,7 @@ static struct lavfi *lavfi_alloc(struct mp_filter *parent)
     c->f = f;
     c->log = f->log;
     c->public.f = f;
+    c->audio_start_pts = MP_NOPTS_VALUE;
     c->tmp_frame = av_frame_alloc();
     MP_HANDLE_OOM(c->tmp_frame);
 

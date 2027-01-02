@@ -485,8 +485,8 @@ double mp_aframe_duration(struct mp_aframe *f)
     return f->av_frame->nb_samples / rate;
 }
 
-// Clip the given frame to the given timestamp range. Adjusts the frame size
-// and timestamp.
+// Clip the given frame to the given timestamp range, rounded to the nearest
+// sample. Adjusts the frame size and timestamp.
 // Refuses to change bitstream (spdif/DoP) frames.
 void mp_aframe_clip_timestamps(struct mp_aframe *f, double start, double end)
 {
@@ -501,7 +501,7 @@ void mp_aframe_clip_timestamps(struct mp_aframe *f, double start, double end)
             } else {
                 if (!af_fmt_is_pcm(mp_aframe_get_format(f)))
                     return;
-                int new = (end - f->pts) * rate;
+                int new = lrint((end - f->pts) * rate);
                 f->av_frame->nb_samples = MPCLAMP(new, 0, f->av_frame->nb_samples);
             }
         }
@@ -514,7 +514,7 @@ void mp_aframe_clip_timestamps(struct mp_aframe *f, double start, double end)
             } else {
                 if (!af_fmt_is_pcm(mp_aframe_get_format(f)))
                     return;
-                int skip = (start - f->pts) * rate;
+                int skip = lrint((start - f->pts) * rate);
                 skip = MPCLAMP(skip, 0, f->av_frame->nb_samples);
                 mp_aframe_skip_samples(f, skip);
             }

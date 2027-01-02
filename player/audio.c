@@ -35,6 +35,7 @@
 #include "demux/demux.h"
 #include "filters/f_async_queue.h"
 #include "filters/f_decoder_wrapper.h"
+#include "filters/f_lavfi.h"
 #include "filters/filter_internal.h"
 
 #include "core.h"
@@ -950,6 +951,8 @@ void fill_audio_out_buffers(struct MPContext *mpctx)
         if (ao_c->start_pts_known != ok || ao_c->start_pts != pts) {
             ao_c->start_pts_known = ok;
             ao_c->start_pts = pts;
+            if (ok && mpctx->hrseek_active && ao_c->filter_src)
+                mp_lavfi_set_audio_start_pts(mpctx->lavfi, false, pts);
             mp_filter_wakeup(ao_c->ao_filter);
         }
 
