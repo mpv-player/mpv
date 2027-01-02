@@ -529,8 +529,9 @@ bool mp_aframe_copy_samples(struct mp_aframe *dst, int dst_offset,
     if (!mp_aframe_config_equals(dst, src))
         return false;
 
-    if (mp_aframe_get_size(dst) < dst_offset + samples ||
-        mp_aframe_get_size(src) < src_offset + samples)
+    if (dst_offset < 0 || src_offset < 0 || samples < 0 ||
+        samples > mp_aframe_get_size(dst) - dst_offset ||
+        samples > mp_aframe_get_size(src) - src_offset)
         return false;
 
     uint8_t **s = mp_aframe_get_data_ro(src);
@@ -551,7 +552,8 @@ bool mp_aframe_copy_samples(struct mp_aframe *dst, int dst_offset,
 
 bool mp_aframe_set_silence(struct mp_aframe *f, int offset, int samples)
 {
-    if (mp_aframe_get_size(f) < offset + samples)
+    if (offset < 0 || samples < 0 ||
+        samples > mp_aframe_get_size(f) - offset)
         return false;
 
     int format = mp_aframe_get_format(f);
@@ -643,12 +645,16 @@ int mp_aframe_pool_allocate(struct mp_aframe_pool *pool, struct mp_aframe *frame
     // FFmpeg hardcodes similar hidden possibly-requirements in a number of
     // places: av_frame_get_buffer(), libavcodec's get_buffer(), mem.c,
     // probably more.
-    int align_samples = MP_ALIGN_UP(MPMAX(samples, 1), 32);
-    int plane_size = MP_ALIGN_UP(sstride * align_samples, 64);
-    int size = plane_size * planes;
-
-    if (size <= 0 || mp_aframe_is_allocated(frame))
+    if (samples < 0)
         return -1;
+    int64_t align_samples = MP_ALIGN_UP((int64_t)MPMAX(samples, 1), 32);
+    int64_t plane_size64 = MP_ALIGN_UP((int64_t)sstride * align_samples, 64);
+    int64_t size64 = plane_size64 * planes;
+
+    if (size64 <= 0 || size64 > INT_MAX || mp_aframe_is_allocated(frame))
+        return -1;
+    int plane_size = plane_size64;
+    int size = size64;
 
     if (!pool->avpool || size > pool->element_size) {
         size_t alloc = ta_calc_prealloc_elems(size);
