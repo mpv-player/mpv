@@ -40,6 +40,47 @@ static void test_file_loading(char *file)
         fail("Unable to load test file!\n");
 }
 
+#ifndef _WIN32
+static void test_autocreate_playlist_alias(void)
+{
+    char dir[] = "./playlist.XXXXXX";
+    if (!mkdtemp(dir))
+        fail("Unable to create playlist test directory\n");
+
+    char first[sizeof(dir) + sizeof("/a.ppm")];
+    char second[sizeof(dir) + sizeof("/b.ppm")];
+    char alias[sizeof(dir) + sizeof("/.b.ppm")];
+    snprintf(first, sizeof(first), "%s/a.ppm", dir);
+    snprintf(second, sizeof(second), "%s/b.ppm", dir);
+    snprintf(alias, sizeof(alias), "%s/.b.ppm", dir);
+
+    const char *files[] = {first, second};
+    for (int i = 0; i < 2; i++) {
+        FILE *file = fopen(files[i], "w");
+        if (!file || fputs("P3\n1 1\n255\n0 0 0\n", file) < 0 ||
+            fclose(file) != 0)
+            fail("Unable to write playlist test image\n");
+    }
+    if (link(second, alias) < 0)
+        fail("Unable to create playlist test alias\n");
+
+    set_property_string("autocreate-playlist", "filter");
+    set_property_string("directory-filter-types", "image");
+    set_property_string("image-exts", "ppm");
+    set_property_string("pause", "yes");
+    reload_file(alias);
+    check_string("filename", "b.ppm");
+    check_int("playlist-count", 2);
+    reload_file(first);
+    check_string("filename", "a.ppm");
+
+    unlink(alias);
+    unlink(second);
+    unlink(first);
+    rmdir(dir);
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     if (argc != 2)
@@ -56,6 +97,10 @@ int main(int argc, char *argv[])
     const char *fmt = "================ TEST: %s ================\n";
     printf(fmt, "test_file_loading");
     test_file_loading(argv[1]);
+#ifndef _WIN32
+    printf(fmt, "test_autocreate_playlist_alias");
+    test_autocreate_playlist_alias();
+#endif
     printf("================ SHUTDOWN ================\n");
 
     command_string("quit");

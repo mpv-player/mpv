@@ -23,6 +23,7 @@
 #include "misc/random.h"
 #include "mpv_talloc.h"
 #include "options/path.h"
+#include "osdep/io.h"
 
 #include "demux/demux.h"
 #include "stream/stream.h"
@@ -445,7 +446,24 @@ void playlist_set_current(struct playlist *pl)
         if (pl->entries[i]->playlist_path &&
             !strcmp(pl->entries[i]->filename, pl->entries[i]->playlist_path)) {
             pl->current = pl->entries[i];
-            break;
+            return;
+        }
+    }
+
+    const char *path = pl->num_entries ? pl->entries[0]->playlist_path : NULL;
+    struct stat requested;
+    if (!path || stat(path, &requested) < 0 || !S_ISREG(requested.st_mode) ||
+        !requested.st_ino)
+        return;
+
+    for (int i = 0; i < pl->num_entries; ++i) {
+        struct stat candidate;
+        if (stat(pl->entries[i]->filename, &candidate) == 0 &&
+            candidate.st_dev == requested.st_dev &&
+            candidate.st_ino == requested.st_ino)
+        {
+            pl->current = pl->entries[i];
+            return;
         }
     }
 }
