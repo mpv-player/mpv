@@ -463,6 +463,7 @@ typedef struct MPContext {
     int num_option_callbacks;
 
     struct mp_ipc_ctx *ipc_ctx;
+    struct mp_ipc_ctx *instance_ctx;
 
     int64_t builtin_script_ids[9];
 

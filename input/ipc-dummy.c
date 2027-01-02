@@ -17,3 +17,11 @@ bool mp_ipc_start_anon_client(struct mp_ipc_ctx *ctx, struct mpv_handle *h,
 void mp_uninit_ipc(struct mp_ipc_ctx *ctx)
 {
 }
+
+struct mp_ipc_ctx *mp_init_instance(struct mp_client_api *client_api,
+                                    struct mpv_global *global, const char *name,
+                                    const char *msg, bool *forwarded)
+{
+    *forwarded = false;
+    return NULL;
+}

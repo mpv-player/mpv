@@ -4712,6 +4712,41 @@ Input
         the FD value is the same (but the string is different e.g. due to
         whitespace). This is not a bug.
 
+``--instance-name=<name>``
+    If another mpv instance with the same name is running, send it the files
+    to load according to ``--instance-action``, and exit instead of playing
+    them. Otherwise, play them normally and accept files from instances with
+    the same name started later. This option is only read at startup. The name
+    can contain letters, digits, ``-``, ``_`` and ``.``. (Default: empty,
+    disabled)
+
+    Files are loaded like with drag and drop: if they all have subtitle
+    extensions, they are added as subtitles. Per-file options are not passed
+    along.
+
+    If no files are given, mpv starts normally, and doesn't accept files if
+    another instance with the same name is already running. Reading from stdin
+    with ``-`` always starts a new instance.
+
+    Instances communicate via a dedicated socket, which is separate from
+    ``--input-ipc-server``. It is created in ``$XDG_RUNTIME_DIR``, or in the
+    cache directory if it is not set, and only accepts connections from the
+    same user. On Windows, a named pipe is used, which only accepts connections
+    from the same user and session at the same or a higher integrity level.
+    Only lists of files to load are accepted over it.
+
+    .. admonition:: Example
+
+        Use separate instances for videos and music::
+
+            mpv --instance-name=video --instance-action=replace video.mkv
+            mpv --instance-name=music song.flac
+
+``--instance-action=<replace|append|insert-next>``
+    What an instance started with ``--instance-name`` does with files sent by
+    later instances with the same name (default: append). The values have the
+    same meaning as in ``--drag-and-drop``.
+
 ``--input-gamepad=<yes|no>``
     Enable/disable SDL2 Gamepad support. Disabled by default.
 
