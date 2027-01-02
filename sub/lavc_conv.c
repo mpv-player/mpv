@@ -36,7 +36,6 @@ struct lavc_conv {
     bool styled;
     AVCodecContext *avctx;
     AVPacket *avpkt;
-    AVPacket *avpkt_vtt;
     const char *codec;
     char *extradata;
     AVSubtitle cur;
@@ -45,9 +44,6 @@ struct lavc_conv {
 
 static const char *get_lavc_format(const char *format)
 {
-    // For the hack involving parse_webvtt().
-    if (format && strcmp(format, "webvtt-webm") == 0)
-        format = "webvtt";
     // Most text subtitles are srt/html style anyway.
     if (format && strcmp(format, "text") == 0)
         format = "subrip";
@@ -76,8 +72,7 @@ struct lavc_conv *lavc_conv_create(struct sd *sd)
     MP_VERBOSE(sd, "Using subtitle decoder %s\n", codec->name);
 
     priv->avpkt = av_packet_alloc();
-    priv->avpkt_vtt = av_packet_alloc();
-    if (!priv->avpkt || !priv->avpkt_vtt)
+    if (!priv->avpkt)
         goto error;
 
     switch (codec->id) {
@@ -113,7 +108,6 @@ struct lavc_conv *lavc_conv_create(struct sd *sd)
     av_dict_free(&opts);
     avcodec_free_context(&avctx);
     mp_free_av_packet(&priv->avpkt);
-    mp_free_av_packet(&priv->avpkt_vtt);
     talloc_free(priv);
     return NULL;
 }
@@ -121,107 +115,6 @@ struct lavc_conv *lavc_conv_create(struct sd *sd)
 char *lavc_conv_get_extradata(struct lavc_conv *priv)
 {
     return priv->extradata;
-}
-
-// FFmpeg WebVTT packets are pre-parsed in some way. The FFmpeg Matroska
-// demuxer does this on its own. In order to free our demuxer_mkv.c from
-// codec-specific crud, we do this here.
-// Copied from libavformat/matroskadec.c (FFmpeg 818ebe9 / 2013-08-19)
-// License: LGPL v2.1 or later
-// Author header: The FFmpeg Project
-// Modified in some ways.
-static int parse_webvtt(AVPacket *in, AVPacket *pkt)
-{
-    uint8_t *id, *settings, *text, *buf;
-    int id_len, settings_len, text_len;
-    uint8_t *p, *q;
-    int err;
-
-    uint8_t *data = in->data;
-    int data_len = in->size;
-
-    if (data_len <= 0)
-        return AVERROR_INVALIDDATA;
-
-    p = data;
-    q = data + data_len;
-
-    id = p;
-    id_len = -1;
-    while (p < q) {
-        if (*p == '\r' || *p == '\n') {
-            id_len = p - id;
-            if (*p == '\r')
-                p++;
-            break;
-        }
-        p++;
-    }
-
-    if (p >= q || *p != '\n')
-        return AVERROR_INVALIDDATA;
-    p++;
-
-    settings = p;
-    settings_len = -1;
-    while (p < q) {
-        if (*p == '\r' || *p == '\n') {
-            settings_len = p - settings;
-            if (*p == '\r')
-                p++;
-            break;
-        }
-        p++;
-    }
-
-    if (p >= q || *p != '\n')
-        return AVERROR_INVALIDDATA;
-    p++;
-
-    text = p;
-    text_len = q - p;
-    while (text_len > 0) {
-        const int len = text_len - 1;
-        const uint8_t c = p[len];
-        if (c != '\r' && c != '\n')
-            break;
-        text_len = len;
-    }
-
-    if (text_len <= 0)
-        return AVERROR_INVALIDDATA;
-
-    err = av_new_packet(pkt, text_len);
-    if (err < 0)
-        return AVERROR(err);
-
-    memcpy(pkt->data, text, text_len);
-
-    if (id_len > 0) {
-        buf = av_packet_new_side_data(pkt,
-                                      AV_PKT_DATA_WEBVTT_IDENTIFIER,
-                                      id_len);
-        if (buf == NULL) {
-            av_packet_unref(pkt);
-            return AVERROR(ENOMEM);
-        }
-        memcpy(buf, id, id_len);
-    }
-
-    if (settings_len > 0) {
-        buf = av_packet_new_side_data(pkt,
-                                      AV_PKT_DATA_WEBVTT_SETTINGS,
-                                      settings_len);
-        if (buf == NULL) {
-            av_packet_unref(pkt);
-            return AVERROR(ENOMEM);
-        }
-        memcpy(buf, settings, settings_len);
-    }
-
-    pkt->pts = in->pts;
-    pkt->duration = in->duration;
-    return 0;
 }
 
 // Return a NULL-terminated list of ASS event lines and have
@@ -240,14 +133,6 @@ char **lavc_conv_decode(struct lavc_conv *priv, struct demux_packet *packet,
     mp_set_av_packet(priv->avpkt, packet, &avctx->time_base);
     if (priv->avpkt->pts < 0)
         priv->avpkt->pts = 0;
-
-    if (strcmp(priv->codec, "webvtt-webm") == 0) {
-        if (parse_webvtt(priv->avpkt, priv->avpkt_vtt) < 0) {
-            MP_ERR(priv, "Error parsing subtitle\n");
-            goto done;
-        }
-        curr_pkt = priv->avpkt_vtt;
-    }
 
     priv->styled = avctx->codec_id == AV_CODEC_ID_DVB_TELETEXT;
 
@@ -286,8 +171,6 @@ char **lavc_conv_decode(struct lavc_conv *priv, struct demux_packet *packet,
         }
     }
 
-done:
-    av_packet_unref(priv->avpkt_vtt);
     MP_TARRAY_APPEND(priv, priv->cur_list, num_cur, NULL);
     return priv->cur_list;
 }
@@ -307,6 +190,5 @@ void lavc_conv_uninit(struct lavc_conv *priv)
     avsubtitle_free(&priv->cur);
     avcodec_free_context(&priv->avctx);
     mp_free_av_packet(&priv->avpkt);
-    mp_free_av_packet(&priv->avpkt_vtt);
     talloc_free(priv);
 }
