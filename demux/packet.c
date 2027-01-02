@@ -181,6 +181,8 @@ void demux_packet_shorten(struct demux_packet *dp, size_t len)
     if (dp->len) {
         dp->len = len;
         memset(dp->buffer + dp->len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+        if (dp->avpacket && dp->avpacket->data == dp->buffer)
+            dp->avpacket->size = len;
     }
 }
 
