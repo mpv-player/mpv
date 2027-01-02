@@ -499,6 +499,7 @@ struct vo {
     // --- The following fields are generally only changed during initialization.
 
     bool probing;
+    int caps;           // VO_CAP_* bits, set from driver->caps before preinit
 
     // --- The following fields are only changed with vo_reconfig(), and can
     //     be accessed unsynchronized (read-only).
