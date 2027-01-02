@@ -703,9 +703,9 @@ static void pass_tone_map(struct gl_shader_cache *sc,
     if (opts->compute_peak >= 0)
         hdr_update_peak(sc, opts);
 
-    // Always hard-clip the upper bound of the signal range to avoid functions
-    // exploding on inputs greater than 1.0
-    GLSLF("vec3 sig = min(color.rgb, sig_peak);\n");
+    // Clamp the signal to [0.0, sig_peak] to avoid NaN on negative inputs and
+    // functions exploding above sig_peak
+    GLSLF("vec3 sig = clamp(color.rgb, 0.0, sig_peak);\n");
 
     // This function always operates on an absolute scale, so ignore the
     // dst_peak normalization for it
@@ -767,7 +767,7 @@ static void pass_tone_map(struct gl_shader_cache *sc,
                A, B, D*F,
                E/F);
         GLSLHF("}\n");
-        GLSLF("sig = hable(max(vec3(0.0), sig)) / hable(vec3(sig_peak)).x;\n");
+        GLSLF("sig = hable(sig) / hable(vec3(sig_peak)).x;\n");
         break;
     }
 
@@ -830,7 +830,7 @@ static void pass_tone_map(struct gl_shader_cache *sc,
     GLSLF("float coeff = max(sig[sig_idx] - %f, 1e-6) / \n"
           "              max(sig[sig_idx], 1.0);        \n"
           "coeff = %f * pow(coeff / %f, %f);            \n"
-          "color.rgb *= sig[sig_idx] / sig_orig;        \n"
+          "color.rgb *= sig_orig > 0.0 ? sig[sig_idx] / sig_orig : 0.0;\n"
           "color.rgb = mix(color.rgb, %f * sig, coeff); \n",
           0.18 / dst_scale, 0.90, dst_scale, 0.20, dst_scale);
 }
