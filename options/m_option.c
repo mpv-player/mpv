@@ -2110,14 +2110,14 @@ static int read_subparam(struct mp_log *log, bstr optname, char *termset,
         }
         subparam = bstr_splice(s, 0, s.len - p.len - 1);
     } else if (bstr_eatstart0(&p, "%")) {
-        int optlen = bstrtoll(p, &p, 0);
-        if (!bstr_startswith0(p, "%") || (optlen > p.len - 1)) {
-            mp_err(log, "Invalid length %d for '%.*s'\n",
+        long long optlen = bstrtoll(p, &p, 0);
+        if (!bstr_startswith0(p, "%") || optlen < 0 || optlen > p.len - 1) {
+            mp_err(log, "Invalid length %lld for '%.*s'\n",
                    optlen, BSTR_P(optname));
             return M_OPT_INVALID;
         }
-        subparam = bstr_splice(p, 1, optlen + 1);
-        p = bstr_cut(p, optlen + 1);
+        subparam = bstr_splice(p, 1, (int)optlen + 1);
+        p = bstr_cut(p, (int)optlen + 1);
     } else {
         // Skip until the next character that could possibly be a meta
         // character in option parsing.

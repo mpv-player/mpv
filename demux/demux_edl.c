@@ -201,11 +201,11 @@ static struct tl_root *parse_edl(bstr str, struct mp_log *log)
                 name = bstr0(nparam < 3 ? names[nparam] : "-");
             }
             if (bstr_eatstart0(&str, "%")) {
-                int len = bstrtoll(str, &str, 0);
-                if (!bstr_startswith0(str, "%") || (len > str.len - 1))
+                long long len = bstrtoll(str, &str, 0);
+                if (!bstr_startswith0(str, "%") || len < 0 || len > str.len - 1)
                     goto error;
-                val = bstr_splice(str, 1, len + 1);
-                str = bstr_cut(str, len + 1);
+                val = bstr_splice(str, 1, (int)len + 1);
+                str = bstr_cut(str, (int)len + 1);
             } else {
                 next = bstrcspn(str, ",;\n");
                 val = bstr_splice(str, 0, next);
