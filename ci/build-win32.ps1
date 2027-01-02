@@ -248,8 +248,8 @@ meson.override_dependency('subrandr', dep)
 $projects = @(
     @{
         Path = "$subprojects/ffmpeg.wrap"
-        URL = "https://gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg.git"
-        Revision = "meson-9.0"
+        URL = "https://gitlab.freedesktop.org/amyspark/ffmpeg.git"
+        Revision = "update-meson-9.1"
         Provides = @(
             "dependency_names = libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample, libswscale"
             "program_names = ffmpeg"
