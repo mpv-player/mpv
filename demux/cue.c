@@ -149,8 +149,9 @@ static int read_int(struct bstr *data, bool two_digit)
     if (data->len && data->start[0] == '-')
         return -1;
     struct bstr s = *data;
-    int res = (int)bstrtoll(s, &s, 10);
-    if (data->len == s.len || (two_digit && data->len - s.len > 2))
+    long long res = bstrtoll(s, &s, 10);
+    if (data->len == s.len || (two_digit && data->len - s.len > 2) ||
+        res > INT_MAX)
         return -1;
     *data = s;
     return res;
